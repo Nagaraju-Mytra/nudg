@@ -1,5 +1,4 @@
 import type { ChatMessage, WindowState } from '@/types'
-import { formatErrorMessage } from '@/utils/errors'
 
 const WINDOW_MS = 24 * 60 * 60 * 1000
 
@@ -115,42 +114,4 @@ export function whatsappScreen(doctype: string): { path: string; manager?: boole
     'wa message': { path: '/conversations' },
   }
   return screens[key] || null
-}
-
-export function errorText(error: unknown): string {
-  if (error && typeof error === 'object' && 'messages' in error) {
-    const messages = (error as { messages?: string[] }).messages
-    if (messages?.length) return formatErrorMessage(messages.join(' ')) || 'Error sending'
-  }
-  if (error instanceof Error && error.message) {
-    return formatErrorMessage(error.message) || 'Error sending'
-  }
-  if (typeof error === 'string') {
-    return formatErrorMessage(error) || 'Error sending'
-  }
-  return 'Error sending'
-}
-
-/** Full server message for a failed action. Does not shorten it to "Error sending". */
-export function rawErrorText(error: unknown): string {
-  const parts: string[] = []
-  if (error && typeof error === 'object' && 'messages' in error) {
-    const messages = (error as { messages?: unknown }).messages
-    if (Array.isArray(messages)) {
-      for (const message of messages) {
-        if (message) parts.push(String(message))
-      }
-    }
-  }
-  if (!parts.length && error instanceof Error && error.message) parts.push(error.message)
-  if (!parts.length && typeof error === 'string') parts.push(error)
-  const text = parts
-    .join('\n')
-    .replace(/<br\s*\/?>/gi, '\n')
-    .replace(/<[^>]+>/g, ' ')
-    .replace(/[ \t]+\n/g, '\n')
-    .replace(/[ \t]{2,}/g, ' ')
-    .replace(/\n{3,}/g, '\n\n')
-    .trim()
-  return text || 'Catalog product could not be sent.'
 }

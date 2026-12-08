@@ -3,16 +3,17 @@ import { computed, onMounted, ref, watch } from 'vue'
 import { useMediaQuery } from '@vueuse/core'
 import { Alert, Badge, Button, Checkbox, Dialog, dialog, FormControl, TabButtons, TextInput, toast } from 'frappe-ui'
 import { NumberCard } from 'frappe-ui/charts'
+import AccountSelect from '@/components/AccountSelect.vue'
 import DeskCard from '@/components/desk/DeskCard.vue'
 import DeskEmpty from '@/components/desk/DeskEmpty.vue'
 import DeskPage from '@/components/desk/DeskPage.vue'
 import DeskSplit from '@/components/desk/DeskSplit.vue'
-import { errorText, formatDay, initials } from '@/utils/format'
+import { formatDay, initials } from '@/utils/format'
+import { errorText, formatErrorMessage } from '@/utils/errors'
 import { displayTitle } from '@/utils/titles'
-import { formatErrorMessage } from '@/utils/errors'
 import { createUtmCampaign, createWhatsappSchedule, deleteCampaign, deleteUtmCampaign, getCampaign, getUtmCampaign, listBulkResults, listCampaigns, listRecipientLists, listRecipientProfiles, listUtmCampaigns, runCampaign, updateUtmCampaign, updateWhatsappSchedule } from '@/services/catalogApi'
 import { isManager, useDesk } from '@/stores/desk'
-import { accountArg } from '@/utils/accountSelection'
+import { accountArg, accountSelectOptions, initialCreateAccount } from '@/utils/accountSelection'
 
 const desk = useDesk()
 const live = Boolean(window.csrf_token)
@@ -157,6 +158,7 @@ const sampleCampaigns: any[] = [
 ]
 
 const currentAccount = computed(() => accountArg(desk.account.value) || '')
+const accountOptions = computed(() => accountSelectOptions(desk.inbox.value?.accounts || []))
 
 function forAccount<T extends { whatsapp_account?: string }>(list: T[]): T[] {
   const account = currentAccount.value
@@ -283,8 +285,11 @@ const currentAccountLabel = computed(() => {
   return match?.account_name || currentAccount.value
 })
 
+const scheduleAccount = computed(() => form.value.whatsapp_account || currentAccount.value)
+const campaignModalAccount = computed(() => campaignForm.value.whatsapp_account || currentAccount.value)
+
 const templateOptions = computed(() => {
-  const account = currentAccount.value
+  const account = campaignEditorOpen.value ? campaignModalAccount.value : scheduleAccount.value
   return (desk.inbox.value?.templates || [])
     .filter((row) => Boolean(account) && row.whatsapp_account === account)
     .map((row) => ({
@@ -294,7 +299,7 @@ const templateOptions = computed(() => {
 })
 
 const recipientListOptions = computed(() => {
-  const account = currentAccount.value
+  const account = scheduleAccount.value
   return recipientLists.value
     .filter((row) => Boolean(account) && (!row.whatsapp_account || row.whatsapp_account === account))
     .map((row) => ({
@@ -304,7 +309,7 @@ const recipientListOptions = computed(() => {
 })
 
 const profileOptions = computed(() => {
-  const account = currentAccount.value
+  const account = scheduleAccount.value
   return profiles.value
     .filter((row) => Boolean(account) && (!row.whatsapp_account || row.whatsapp_account === account))
     .map((row) => ({
@@ -336,7 +341,7 @@ function blankForm() {
   return {
     name: '',
     description: '',
-    whatsapp_account: currentAccount.value,
+    whatsapp_account: initialCreateAccount(desk.inbox.value?.accounts || [], currentAccount.value),
     schedule_for: 'Campaign',
     campaign: utmCampaigns.value[0]?.name || '',
     recipient_type: 'WA Recipient List',
@@ -462,9 +467,8 @@ function removeCampaign() {
 }
 
 async function saveCampaign() {
-  form.value.whatsapp_account = currentAccount.value
   if (!form.value.whatsapp_account) {
-    toast.error('Select a WhatsApp number in the top bar first.')
+    toast.error('Select a WhatsApp account.')
     return
   }
   const templateMode = form.value.schedule_for === 'Template'
@@ -577,7 +581,7 @@ async function saveCampaign() {
 
 // Top KPI metrics
 const campaignOptions = computed(() => {
-  const account = currentAccount.value
+  const account = scheduleAccount.value
   return utmCampaigns.value
     .filter((row) => Boolean(account) && row.whatsapp_account === account)
     .map((row) => ({
@@ -603,7 +607,7 @@ function blankCampaignForm() {
   return {
     name: '',
     description: '',
-    whatsapp_account: currentAccount.value,
+    whatsapp_account: initialCreateAccount(desk.inbox.value?.accounts || [], currentAccount.value),
     schedules: [blankScheduleRow()],
   }
 }
@@ -665,9 +669,8 @@ async function editCampaign(row: any) {
 }
 
 async function saveUtmCampaign() {
-  campaignForm.value.whatsapp_account = currentAccount.value
   if (!campaignForm.value.whatsapp_account) {
-    toast.error('Select a WhatsApp number in the top bar first.')
+    toast.error('Select a WhatsApp account.')
     return
   }
   const name = campaignForm.value.name.trim()
@@ -694,7 +697,7 @@ async function saveUtmCampaign() {
         name: campaignEditorMode.value === 'edit' ? editingCampaign.value : name,
         campaign_name: name,
         description: campaignForm.value.description.trim(),
-        whatsapp_account: currentAccount.value,
+        whatsapp_account: campaignForm.value.whatsapp_account,
         template: schedules[0].whatsapp_template,
         whatsapp_template: schedules[0].whatsapp_template,
         send_after_days: Math.max(...schedules.map((row) => row.send_after_days)),
@@ -711,13 +714,13 @@ async function saveUtmCampaign() {
             name: editingCampaign.value,
             campaign_name: name,
             campaign_description: campaignForm.value.description.trim(),
-            whatsapp_account: currentAccount.value || undefined,
+            whatsapp_account: campaignForm.value.whatsapp_account || undefined,
             schedules,
           })
         : await createUtmCampaign({
             name,
             campaign_description: campaignForm.value.description.trim(),
-            whatsapp_account: currentAccount.value || undefined,
+            whatsapp_account: campaignForm.value.whatsapp_account || undefined,
             schedules,
           })
     campaignEditorOpen.value = false
@@ -809,6 +812,9 @@ watch(
           variant="underline"
           @update:model-value="setTab"
         />
+        <div class="w-40 shrink-0">
+          <AccountSelect inline />
+        </div>
         <div class="flex items-center justify-end gap-2">
           <Button
             variant="subtle"
@@ -1150,6 +1156,15 @@ watch(
     <Dialog v-model="editorOpen" :title="editorMode === 'edit' ? 'Edit schedule' : 'New schedule'">
       <div class="space-y-3 py-1 text-sm">
         <FormControl
+          v-model="form.whatsapp_account"
+          type="select"
+          label="WhatsApp account"
+          :options="accountOptions"
+          placeholder="Select WhatsApp account"
+          required
+          :disabled="editorMode === 'edit' || Boolean(currentAccount) || accountOptions.length <= 1"
+        />
+        <FormControl
           :model-value="form.schedule_for"
           type="select"
           label="Schedule for"
@@ -1170,9 +1185,6 @@ watch(
           label="Campaign"
           :options="campaignOptions"
         />
-        <p class="text-xs text-ink-gray-5">
-          WhatsApp account: {{ displayTitle(currentAccountLabel) || 'Select a number in the top bar' }}
-        </p>
         <FormControl
           :model-value="form.recipient_type"
           type="select"
@@ -1211,11 +1223,17 @@ watch(
 
     <Dialog v-model="campaignEditorOpen" :title="campaignEditorMode === 'edit' ? 'Edit campaign' : 'New campaign'" size="lg">
       <div class="space-y-3 py-1 text-sm">
+        <FormControl
+          v-model="campaignForm.whatsapp_account"
+          type="select"
+          label="WhatsApp account"
+          :options="accountOptions"
+          placeholder="Select WhatsApp account"
+          required
+          :disabled="campaignEditorMode === 'edit' || Boolean(currentAccount) || accountOptions.length <= 1"
+        />
         <FormControl v-model="campaignForm.name" type="text" label="Name" placeholder="Festive allocation" required />
         <FormControl v-model="campaignForm.description" type="textarea" label="Description" :rows="3" />
-        <p class="text-xs text-ink-gray-5">
-          WhatsApp account: {{ displayTitle(currentAccountLabel) || 'Select a number in the top bar' }}
-        </p>
         <div class="space-y-2">
           <p class="text-sm font-medium text-ink-gray-8">Templates</p>
           <div class="overflow-hidden rounded-lg border border-outline-gray-2">

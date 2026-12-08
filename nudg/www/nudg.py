@@ -15,10 +15,11 @@ def get_context(context):
 		frappe.local.flags.redirect_location = "/login?redirect-to=" + quote("/nudg", safe="")
 		raise frappe.Redirect
 
-	installed = bool(frappe.db.exists("DocType", "WA Message"))
-	if installed and not frappe.has_permission("WA Message", "read"):
+	has_wa = bool(frappe.db.exists("DocType", "WA Message")) and frappe.has_permission("WA Message", "read")
+	has_web = bool(frappe.db.exists("DocType", "Nudg Inbox")) and frappe.has_permission("Nudg Inbox", "read")
+	if (frappe.db.exists("DocType", "WA Message") or frappe.db.exists("DocType", "Nudg Inbox")) and not (has_wa or has_web):
 		frappe.throw(
-			_("You need permission to read WhatsApp Messages. A System Manager can assign the WhatsApp User role."),
+			_("You need permission to access Nudg. A System Manager can assign the WhatsApp User role."),
 			frappe.PermissionError,
 		)
 

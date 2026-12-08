@@ -10,6 +10,7 @@ app_icon_route = "/nudg"
 
 app_include_js = ["/assets/nudg/js/nudg_navbar.js"]
 app_include_css = ["/assets/nudg/css/nudg_navbar.css"]
+web_include_js = ["/assets/nudg/js/nudg_web_embed.js"]
 
 doctype_js = {
 	"WA Account": "public/js/wa_account.js",
@@ -37,6 +38,7 @@ add_to_apps_screen = [
 website_route_rules = [
 	{"from_route": "/nudg/<path:app_path>", "to_route": "nudg"},
 	{"from_route": "/nudg", "to_route": "nudg"},
+	{"from_route": "/nudg-widget", "to_route": "nudg_widget"},
 ]
 
 after_install = "nudg.install.after_install"
@@ -68,6 +70,9 @@ permission_query_conditions = {
 	"WA AI Context": "nudg.security.get_tenant_ai_context_query",
 	"WA Chatbot Session": "nudg.security.get_tenant_session_query",
 	"WA Agent Transfer": "nudg.security.get_tenant_transfer_query",
+	"Nudg Inbox": "nudg.security.get_tenant_inbox_query",
+	"Nudg Conversation": "nudg.security.get_tenant_nudg_conversation_query",
+	"Nudg Message": "nudg.security.get_tenant_nudg_message_query",
 }
 
 has_permission = {
@@ -85,6 +90,9 @@ has_permission = {
 	"WA AI Context": "nudg.security.has_tenant_permission",
 	"WA Chatbot Session": "nudg.security.has_tenant_permission",
 	"WA Agent Transfer": "nudg.security.has_tenant_permission",
+	"Nudg Inbox": "nudg.security.has_nudg_inbox_permission",
+	"Nudg Conversation": "nudg.security.has_nudg_inbox_permission",
+	"Nudg Message": "nudg.security.has_nudg_inbox_permission",
 }
 
 export_python_type_annotations = True
@@ -130,6 +138,10 @@ doc_events = {
 	"User Invitation": {
 		"before_insert": "nudg.invitations.prepare_nudg_invitation",
 	},
+	"Nudg Inbox": {
+		"on_update": "nudg.security.on_nudg_inbox_change",
+		"on_trash": "nudg.security.on_nudg_inbox_change",
+	},
 	"WA Profile": {
 		"on_update": "nudg.services.assignments.on_conversation_update",
 	},
@@ -162,5 +174,6 @@ scheduler_events = {
 	},
 	"hourly": [
 		"nudg.chatbot.session_manager.cleanup_expired_sessions",
+		"nudg.integrations.whatsapp.catalog_adapter.pull_all_accounts",
 	],
 }

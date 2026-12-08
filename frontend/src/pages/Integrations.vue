@@ -1,18 +1,20 @@
 <script setup lang="ts">
-import { computed } from 'vue'
+import { computed, ref } from 'vue'
 import { useRoute } from 'vue-router'
 import { Badge, Button } from 'frappe-ui'
 import AccountsView from '@/components/AccountsView.vue'
+import WebWidgetPanel from '@/components/WebWidgetPanel.vue'
 import { useDesk } from '@/stores/desk'
 
 const desk = useDesk()
 const route = useRoute()
+const activeTab = ref<'whatsapp' | 'widget'>('whatsapp')
 const showLogs = computed(() => desk.inbox.value?.can_read_logs !== false)
 
 const connectedAccounts = computed(
   () => (desk.inbox.value?.accounts || []).filter((account) => account.status === 'Active').length,
 )
-const isAccountsActive = computed(() => route.path === '/integrations' || route.path === '/accounts')
+const isAccountsActive = computed(() => (route.path === '/integrations' || route.path === '/accounts') && activeTab.value === 'whatsapp')
 </script>
 
 <template>
@@ -21,13 +23,23 @@ const isAccountsActive = computed(() => route.path === '/integrations' || route.
     <header class="flex flex-wrap items-center justify-between border-b border-outline-gray-2 bg-surface-base px-4 py-2 sm:px-6">
       <div class="flex items-center gap-1 sm:gap-2">
         <Button
-          route="/integrations"
           size="sm"
           icon-left="lucide-radio"
           label="WhatsApp numbers"
           :variant="isAccountsActive ? 'subtle' : 'ghost'"
           :theme="isAccountsActive ? 'green' : 'gray'"
           :data-state="isAccountsActive ? 'active' : undefined"
+          @click="activeTab = 'whatsapp'"
+        />
+
+        <Button
+          size="sm"
+          icon-left="lucide-message-square"
+          label="Website Live Chat"
+          :variant="activeTab === 'widget' ? 'subtle' : 'ghost'"
+          :theme="activeTab === 'widget' ? 'green' : 'gray'"
+          :data-state="activeTab === 'widget' ? 'active' : undefined"
+          @click="activeTab = 'widget'"
         />
 
         <Button
@@ -48,8 +60,9 @@ const isAccountsActive = computed(() => route.path === '/integrations' || route.
     </header>
 
     <!-- Main Content Body -->
-    <div class="min-h-0 flex-1">
-      <AccountsView />
+    <div class="min-h-0 flex-1 overflow-y-auto">
+      <WebWidgetPanel v-if="activeTab === 'widget'" />
+      <AccountsView v-else />
     </div>
   </div>
 </template>

@@ -12,7 +12,7 @@ import {
   type DirectoryRecipientList,
 } from '@/services/directoryApi'
 import { userLabel } from '@/utils/frappeSession'
-import { errorText } from '@/utils/format'
+import { errorText } from '@/utils/errors'
 import { router } from '@/router'
 import type { AssignmentInfo, RecipientListRef, Thread } from '@/types'
 

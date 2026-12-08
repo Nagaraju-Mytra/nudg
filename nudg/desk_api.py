@@ -70,48 +70,52 @@ def import_erpnext_items_to_catalog(catalog: str, item_group: str | None = None,
 	_require_manager()
 	if not frappe.db.exists("DocType", "Item"):
 		frappe.throw(_("ERPNext Item DocType not found on this site. You can add catalog items manually."))
-
 	if not frappe.db.exists("WA Catalog", catalog):
 		frappe.throw(_("Catalog {0} does not exist.").format(catalog))
+	catalog_doc = frappe.get_doc("WA Catalog", catalog)
+	frappe.has_permission("WA Catalog", "write", doc=catalog_doc, throw=True)
+	catalog_service.assert_account_access(catalog_doc.whatsapp_account)
+	frappe.has_permission("Item", "read", throw=True)
 
 	filters = {"disabled": 0}
 	if item_group:
 		filters["item_group"] = item_group
-
-	items = frappe.get_all(
+	items = frappe.get_list(
 		"Item",
 		filters=filters,
 		fields=["name", "item_name", "description", "image"],
-		limit=limit,
+		limit_page_length=min(max(int(limit or 50), 1), 500),
 	)
 
+	has_link_field = frappe.get_meta("WA Catalog Item").has_field("erpnext_item")
 	imported = 0
 	for it in items:
-		if frappe.db.exists("WA Catalog Item", {"catalog": catalog, "sku": it.name}):
+		if frappe.db.exists("WA Catalog Item", {"catalog": catalog, "meta_retailer_id": it.name}):
 			continue
 		price = 0
 		currency = "INR"
 		if frappe.db.exists("DocType", "Item Price"):
-			try:
-				p = frappe.db.get_value("Item Price", {"item_code": it.name, "selling": 1}, ["price_list_rate", "currency"], as_dict=True)
-				if p:
-					price = p.price_list_rate or 0
-					currency = p.currency or "INR"
-			except Exception:
-				pass
+			p = frappe.db.get_value(
+				"Item Price", {"item_code": it.name, "selling": 1}, ["price_list_rate", "currency"], as_dict=True
+			)
+			if p:
+				price = p.price_list_rate or 0
+				currency = p.currency or "INR"
 
 		doc = frappe.get_doc({
 			"doctype": "WA Catalog Item",
 			"catalog": catalog,
 			"item_name": it.item_name or it.name,
 			"sku": it.name,
+			"meta_retailer_id": it.name,
 			"description": it.description,
 			"price": price,
 			"currency": currency,
 			"image": it.image,
 			"status": "Active",
-			"erpnext_item": it.name,
 		})
+		if has_link_field:
+			doc.erpnext_item = it.name
 		doc.insert(ignore_permissions=True)
 		imported += 1
 
@@ -120,8 +124,24 @@ def import_erpnext_items_to_catalog(catalog: str, item_group: str | None = None,
 
 @frappe.whitelist()
 def sync_catalog(catalog: str) -> dict:
+	"""Push local catalog changes to Meta, then pull Meta's products back."""
 	_require_manager()
 	return catalog_service.request_sync(catalog)
+
+
+@frappe.whitelist()
+def pull_catalogs_from_meta(account: str | None = None) -> dict:
+	"""Import catalogs connected on Meta for one account, or every account this manager can use."""
+	_require_manager()
+	target = (account or "").strip()
+	if target:
+		return catalog_service.pull_from_meta(target)
+	from nudg.security import get_user_wa_accounts, is_account_manager
+
+	names = [name for name in get_user_wa_accounts(frappe.session.user) or [] if is_account_manager(name)]
+	if not names:
+		frappe.throw(_("No WhatsApp account is available to pull catalogs from."))
+	return {"accounts": [catalog_service.pull_from_meta(name) for name in names]}
 
 
 def _catalog_send_problems(profile: str, catalog_doc, item_doc) -> list[str]:
@@ -144,7 +164,7 @@ def _catalog_send_problems(profile: str, catalog_doc, item_doc) -> list[str]:
 	if not catalog_id:
 		problems.append(
 			_(
-				"Catalog '{0}' has no Meta Catalog ID. Set the numeric id from Meta Commerce Manager in Catalogs. "
+				"Catalog '{0}' is not linked to Meta yet. Sync it from Catalogs, or pull your catalogs from Meta. "
 				"Every product in this catalog is blocked for that reason."
 			).format(catalog_name)
 		)
@@ -156,9 +176,13 @@ def _catalog_send_problems(profile: str, catalog_doc, item_doc) -> list[str]:
 			).format(catalog_name, catalog_id)
 		)
 
-	retailer_id = getattr(item_doc, "meta_retailer_id", None) or getattr(item_doc, "sku", None) or getattr(item_doc, "name", None)
+	retailer_id = getattr(item_doc, "meta_retailer_id", None) or getattr(item_doc, "sku", None)
 	if not str(retailer_id or "").strip():
-		problems.append(_("This product has no SKU or Meta retailer id, so it cannot be sent."))
+		problems.append(_("This product has no SKU or Retailer ID, so WhatsApp cannot find it in the catalog."))
+	if getattr(item_doc, "status", "Active") != "Active":
+		problems.append(_("This product is inactive, so it is hidden from customers on Meta."))
+	if getattr(item_doc, "sync_status", None) == "Removed from Meta":
+		problems.append(_("This product was removed from the Meta catalog. Edit and save it to add it back."))
 	return problems
 
 
@@ -177,6 +201,59 @@ def _catalog_failure_text(exc: Exception) -> str:
 	return text
 
 
+def _catalog_recipient(profile: str):
+	"""The chat to send to, checked against the user's WhatsApp accounts."""
+	if not profile:
+		frappe.throw(_("Profile is required."))
+	name = profile if frappe.db.exists("WA Profile", profile) else None
+	if not name:
+		for field in ("phone_number", "profile_name"):
+			found = frappe.get_list("WA Profile", filters={field: profile}, pluck="name", limit_page_length=1)
+			if found:
+				name = found[0]
+				break
+	if not name:
+		frappe.throw(_("Profile '{0}' not found.").format(profile))
+	profile_doc = frappe.get_doc("WA Profile", name)
+	frappe.has_permission("WA Profile", "read", doc=profile_doc, throw=True)
+	if profile_doc.status == "Blocked":
+		frappe.throw(_("This profile is blocked. Unblock it before sending."))
+	return profile_doc
+
+
+def _catalog_sender(profile_doc, catalog_doc) -> str:
+	"""Send from the chat's own number. Meta only shows a catalog linked to that number's account."""
+	account = profile_doc.whatsapp_account or catalog_doc.whatsapp_account
+	if not account:
+		frappe.throw(_("This chat has no WhatsApp account."))
+	if catalog_doc.whatsapp_account and account != catalog_doc.whatsapp_account:
+		frappe.throw(
+			_("Catalog '{0}' belongs to WhatsApp account {1}, but this chat is on {2}.").format(
+				catalog_doc.catalog_name, catalog_doc.whatsapp_account, account
+			)
+		)
+	from nudg.security import get_user_wa_accounts
+
+	if frappe.session.user != "Administrator" and account not in (get_user_wa_accounts(frappe.session.user) or []):
+		frappe.throw(_("You cannot send from WhatsApp account {0}.").format(account), frappe.PermissionError)
+	return account
+
+
+def _record_catalog_message(profile_doc, account: str, text: str, msg_id: str):
+	wa_msg = frappe.new_doc("WA Message")
+	wa_msg.update({
+		"to": profile_doc.name,
+		"direction": "Outgoing",
+		"status": "Sent",
+		"whatsapp_account": account,
+		"message": text,
+		"message_id": msg_id,
+	})
+	wa_msg.insert(ignore_permissions=True)
+	frappe.db.commit()
+	return wa_msg
+
+
 @frappe.whitelist()
 def send_catalog_product(
 	profile: str,
@@ -186,46 +263,27 @@ def send_catalog_product(
 ) -> dict:
 	"""Dispatch an interactive Single-Product Message (SPM) to a profile in chat."""
 	_require_login()
-	if not profile:
-		frappe.throw(_("Profile is required."))
 	if not item:
 		frappe.throw(_("Catalog Item is required."))
-
-	profile_doc = None
-	if frappe.db.exists("WA Profile", profile):
-		profile_doc = frappe.get_doc("WA Profile", profile)
-	else:
-		found = (
-			frappe.db.get_value("WA Profile", {"phone_number": profile}, "name")
-			or frappe.db.get_value("WA Profile", {"profile_name": profile}, "name")
-		)
-		if found:
-			profile_doc = frappe.get_doc("WA Profile", found)
-
-	if not profile_doc:
-		frappe.throw(_("Profile '{0}' not found.").format(profile))
-
-	if profile_doc.status == "Blocked":
-		frappe.throw(_("This profile is blocked. Unblock it before sending."))
-
+	profile_doc = _catalog_recipient(profile)
 	item_doc = frappe.get_doc("WA Catalog Item", item)
+	frappe.has_permission("WA Catalog Item", "read", doc=item_doc, throw=True)
 	catalog_doc = frappe.get_doc("WA Catalog", item_doc.catalog)
+	account_name = _catalog_sender(profile_doc, catalog_doc)
 	problems = _catalog_send_problems(profile_doc.name, catalog_doc, item_doc)
 	if problems:
 		frappe.throw("\n\n".join(str(problem) for problem in problems), title=_("Catalog product was not sent"))
 
 	catalog_id = str(catalog_doc.meta_catalog_id or "").strip()
-	retailer_id = item_doc.meta_retailer_id or item_doc.sku or item_doc.name
-	recipient_phone = profile_doc.phone_number or profile_doc.name
-	account_name = profile_doc.whatsapp_account or frappe.db.get_value("WA Account", {"is_default": 1}, "name")
-
+	retailer_id = (item_doc.meta_retailer_id or item_doc.sku).strip()
+	currency = item_doc.currency or "INR"
 	try:
 		res = catalog_service.send_single_product(
 			channel=account_name,
-			to=recipient_phone,
+			to=profile_doc.phone_number or profile_doc.name,
 			catalog_id=catalog_id,
 			product_retailer_id=retailer_id,
-			body_text=body_text or f"Check out {item_doc.item_name} - {item_doc.currency or 'USD'} {item_doc.price}",
+			body_text=body_text or f"Check out {item_doc.item_name} - {currency} {item_doc.price}",
 			footer_text=footer_text or "",
 		)
 		msg_id = res.get("message_id") if isinstance(res, dict) else ""
@@ -233,19 +291,12 @@ def send_catalog_product(
 		frappe.log_error(title="Failed to send catalog product", message=frappe.get_traceback())
 		frappe.throw(_catalog_failure_text(exc), title=_("Catalog product was not sent"))
 
-	# Record outbound WA Message so it appears in the conversation thread
-	wa_msg = frappe.new_doc("WA Message")
-	wa_msg.update({
-		"to": profile_doc.name,
-		"direction": "Outgoing",
-		"status": "Sent",
-		"whatsapp_account": account_name,
-		"message": f"🛍️ {item_doc.item_name}\nPrice: {item_doc.currency or 'USD'} {item_doc.price}\nSKU: {retailer_id}",
-		"message_id": msg_id,
-	})
-	wa_msg.insert(ignore_permissions=True)
-	frappe.db.commit()
-
+	wa_msg = _record_catalog_message(
+		profile_doc,
+		account_name,
+		f"🛍️ {item_doc.item_name}\nPrice: {currency} {item_doc.price}\nSKU: {retailer_id}",
+		msg_id,
+	)
 	return {
 		"success": True,
 		"message_name": wa_msg.name,
@@ -253,6 +304,57 @@ def send_catalog_product(
 		"item": item_doc.name,
 		"item_name": item_doc.item_name,
 	}
+
+
+@frappe.whitelist()
+def send_catalog_product_list(
+	profile: str,
+	items: list | str,
+	header_text: str,
+	body_text: str | None = None,
+	footer_text: str | None = None,
+) -> dict:
+	"""Dispatch a Multi-Product Message (MPM) with up to 30 products from one catalog."""
+	_require_login()
+	names = json.loads(items) if isinstance(items, str) else list(items or [])
+	if not names:
+		frappe.throw(_("Choose at least one product."))
+	profile_doc = _catalog_recipient(profile)
+	item_docs = [frappe.get_doc("WA Catalog Item", name) for name in names]
+	for item_doc in item_docs:
+		frappe.has_permission("WA Catalog Item", "read", doc=item_doc, throw=True)
+	catalogs = {item_doc.catalog for item_doc in item_docs}
+	if len(catalogs) != 1:
+		frappe.throw(_("A Multi-Product Message can only show products from one catalog."))
+	catalog_doc = frappe.get_doc("WA Catalog", catalogs.pop())
+	account_name = _catalog_sender(profile_doc, catalog_doc)
+	problems: list[str] = []
+	for item_doc in item_docs:
+		problems.extend(p for p in _catalog_send_problems(profile_doc.name, catalog_doc, item_doc) if p not in problems)
+	if problems:
+		frappe.throw("\n\n".join(str(problem) for problem in problems), title=_("Products were not sent"))
+
+	retailer_ids = [(d.meta_retailer_id or d.sku).strip() for d in item_docs]
+	try:
+		res = catalog_service.send_multi_product(
+			channel=account_name,
+			to=profile_doc.phone_number or profile_doc.name,
+			catalog_id=str(catalog_doc.meta_catalog_id).strip(),
+			sections=[{"title": catalog_doc.catalog_name[:24], "product_retailer_ids": retailer_ids}],
+			body_text=body_text or _("Here are some products for you"),
+			header_text=header_text,
+			footer_text=footer_text or "",
+		)
+		msg_id = res.get("message_id") if isinstance(res, dict) else ""
+	except frappe.ValidationError:
+		raise
+	except Exception as exc:
+		frappe.log_error(title="Failed to send catalog products", message=frappe.get_traceback())
+		frappe.throw(_catalog_failure_text(exc), title=_("Products were not sent"))
+
+	lines = "\n".join(f"• {d.item_name}" for d in item_docs)
+	wa_msg = _record_catalog_message(profile_doc, account_name, f"🛍️ {header_text}\n{lines}", msg_id)
+	return {"success": True, "message_name": wa_msg.name, "message_id": msg_id, "items": names}
 
 
 @frappe.whitelist()
@@ -605,9 +707,22 @@ def create_catalog(
 	whatsapp_account: str | None = None,
 	description: str | None = None,
 	status: str | None = None,
+	meta_catalog_id: str | None = None,
+	is_catalog_visible: int | str | None = 1,
+	is_cart_enabled: int | str | None = 1,
+	submit_to_meta: int | str | None = 1,
 ) -> dict:
 	_require_manager()
-	return catalog_service.create_catalog(catalog_name, whatsapp_account, description, status)
+	return catalog_service.create_catalog(
+		catalog_name,
+		whatsapp_account,
+		description,
+		status,
+		meta_catalog_id=meta_catalog_id,
+		is_catalog_visible=is_catalog_visible,
+		is_cart_enabled=is_cart_enabled,
+		submit_to_meta=submit_to_meta,
+	)
 
 
 @frappe.whitelist()
@@ -617,25 +732,33 @@ def update_catalog(
 	whatsapp_account: str | None = None,
 	description: str | None = None,
 	status: str | None = None,
+	meta_catalog_id: str | None = None,
+	is_catalog_visible: int | str | None = None,
+	is_cart_enabled: int | str | None = None,
+	submit_to_meta: int | str | None = 1,
 ) -> dict:
 	_require_manager()
-	return catalog_service.update_catalog(name, catalog_name, whatsapp_account, description, status)
+	return catalog_service.update_catalog(
+		name,
+		catalog_name,
+		whatsapp_account,
+		description,
+		status,
+		meta_catalog_id=meta_catalog_id,
+		is_catalog_visible=is_catalog_visible,
+		is_cart_enabled=is_cart_enabled,
+		submit_to_meta=submit_to_meta,
+	)
 
 
 @frappe.whitelist()
 def delete_catalog(name: str) -> dict:
-	"""Delete a catalog and its items."""
+	"""Unlink a catalog from WhatsApp on Meta, then delete it and its items here."""
 	_require_manager()
 	name = (name or "").strip()
 	if not name or not frappe.db.exists("WA Catalog", name):
 		frappe.throw(_("Catalog not found."))
-	doc = frappe.get_doc("WA Catalog", name)
-	if doc.whatsapp_account:
-		_assert_account_access(doc.whatsapp_account)
-	for item in frappe.get_all("WA Catalog Item", filters={"catalog": name}, pluck="name"):
-		frappe.delete_doc("WA Catalog Item", item, ignore_permissions=True, force=True)
-	frappe.delete_doc("WA Catalog", name, ignore_permissions=True, force=True)
-	return {"name": name, "deleted": True}
+	return catalog_service.delete_catalog(name)
 
 
 @frappe.whitelist()
@@ -648,9 +771,32 @@ def create_catalog_item(
 	currency: str | None = None,
 	status: str | None = None,
 	image: str | None = None,
+	meta_retailer_id: str | None = None,
+	availability: str | None = None,
+	condition: str | None = None,
+	brand: str | None = None,
+	product_url: str | None = None,
+	image_url: str | None = None,
+	submit_to_meta: int | str | None = 1,
 ) -> dict:
 	_require_manager()
-	return catalog_service.create_catalog_item(catalog, item_name, sku, description, price, currency, status, image)
+	return catalog_service.create_catalog_item(
+		catalog,
+		item_name,
+		submit_to_meta=submit_to_meta,
+		sku=sku,
+		description=description,
+		price=price,
+		currency=currency,
+		status=status,
+		image=image,
+		meta_retailer_id=meta_retailer_id,
+		availability=availability,
+		condition=condition,
+		brand=brand,
+		product_url=product_url,
+		image_url=image_url,
+	)
 
 
 @frappe.whitelist()
@@ -663,24 +809,42 @@ def update_catalog_item(
 	currency: str | None = None,
 	status: str | None = None,
 	image: str | None = None,
+	meta_retailer_id: str | None = None,
+	availability: str | None = None,
+	condition: str | None = None,
+	brand: str | None = None,
+	product_url: str | None = None,
+	image_url: str | None = None,
+	submit_to_meta: int | str | None = 1,
 ) -> dict:
 	_require_manager()
-	return catalog_service.update_catalog_item(name, item_name, sku, description, price, currency, status, image)
+	return catalog_service.update_catalog_item(
+		name,
+		submit_to_meta=submit_to_meta,
+		item_name=item_name,
+		sku=sku,
+		description=description,
+		price=price,
+		currency=currency,
+		status=status,
+		image=image,
+		meta_retailer_id=meta_retailer_id,
+		availability=availability,
+		condition=condition,
+		brand=brand,
+		product_url=product_url,
+		image_url=image_url,
+	)
 
 
 @frappe.whitelist()
 def delete_catalog_item(name: str) -> dict:
+	"""Delete a product on Meta, then here."""
 	_require_manager()
 	name = (name or "").strip()
 	if not name or not frappe.db.exists("WA Catalog Item", name):
 		frappe.throw(_("Catalog item not found."))
-	catalog, account = frappe.db.get_value("WA Catalog Item", name, ["catalog", "whatsapp_account"]) or (None, None)
-	if not account and catalog:
-		account = frappe.db.get_value("WA Catalog", catalog, "whatsapp_account")
-	if account:
-		_assert_account_access(account)
-	frappe.delete_doc("WA Catalog Item", name, ignore_permissions=True, force=True)
-	return {"name": name, "deleted": True}
+	return catalog_service.delete_catalog_item(name)
 
 
 @frappe.whitelist()
@@ -733,6 +897,10 @@ def _wa_account_fields() -> list[str]:
 		fields.append("is_default")
 	if frappe.db.has_column("WA Account", "embedded_signup"):
 		fields.append("embedded_signup")
+	if frappe.db.has_column("WA Account", "disabled"):
+		fields.append("disabled")
+	if frappe.db.has_column("WA Account", "app"):
+		fields.append("app")
 	return fields
 
 
@@ -745,12 +913,16 @@ def list_user_accounts() -> list[dict]:
 	if not accounts:
 		return []
 
-	return frappe.get_all(
+	rows = frappe.get_all(
 		"WA Account",
 		filters={"name": ["in", accounts]},
 		fields=_wa_account_fields(),
 		order_by="account_name asc",
 	)
+	for row in rows:
+		if row.get("disabled"):
+			row["status"] = "Inactive"
+	return rows
 
 
 @frappe.whitelist()
@@ -780,7 +952,7 @@ def create_whatsapp_account(
 	if frappe.db.exists("WA Account", account_name):
 		frappe.throw(_("A WhatsApp Account with name '{0}' already exists.").format(account_name))
 
-	doc = frappe.get_doc({
+	payload = {
 		"doctype": "WA Account",
 		"account_name": account_name,
 		"phone_id": phone_id,
@@ -789,7 +961,13 @@ def create_whatsapp_account(
 		"app_id": app_id,
 		"status": "Active",
 		"auto_read_receipts": 1 if auto_read_receipts else 0,
-	})
+	}
+	meta = frappe.get_meta("WA Account")
+	if meta.has_field("app"):
+		payload["app"] = "nudg" if "nudg" in frappe.get_installed_apps() else "whatsapp"
+	if meta.has_field("disabled"):
+		payload["disabled"] = 0
+	doc = frappe.get_doc(payload)
 	doc.insert(ignore_permissions=True)
 
 	# Grant User Permission for this WA Account to the creator
@@ -832,8 +1010,13 @@ def update_whatsapp_account(
 		frappe.throw(_("WhatsApp Account not found."))
 	_assert_account_access(name)
 	doc = frappe.get_doc("WA Account", name)
+	meta = frappe.get_meta("WA Account")
 	if status in ("Active", "Inactive"):
-		doc.status = status
+		if meta.has_field("disabled"):
+			doc.disabled = 1 if status == "Inactive" else 0
+			doc.status = "Active"
+		else:
+			doc.status = status
 	if auto_read_receipts is not None:
 		doc.auto_read_receipts = 1 if int(auto_read_receipts) else 0
 	if phone_id and str(phone_id).strip():
@@ -856,7 +1039,7 @@ def update_whatsapp_account(
 	return {
 		"name": doc.name,
 		"account_name": doc.account_name,
-		"status": doc.status,
+		"status": "Inactive" if getattr(doc, "disabled", 0) else doc.status,
 		"phone_id": doc.phone_id,
 		"business_id": doc.business_id,
 		"app_id": doc.app_id,
@@ -903,7 +1086,7 @@ def save_whatsapp_settings(
 	if whatsapp_api_url is not None:
 		doc.whatsapp_api_url = (whatsapp_api_url or "").strip() or "https://graph.facebook.com"
 	if whatsapp_api_version is not None:
-		doc.whatsapp_api_version = (whatsapp_api_version or "").strip() or "v23.0"
+		doc.whatsapp_api_version = (whatsapp_api_version or "").strip() or "v26.0"
 	if webhook_verify_token is not None:
 		doc.webhook_verify_token = (webhook_verify_token or "").strip()
 	secret = (webhook_secret or "").strip()

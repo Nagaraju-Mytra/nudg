@@ -14,6 +14,10 @@ GRANTS = {
 	"WA Message": ("read", "write", "create", "report", "print", "email"),
 	"WA Profile": ("read", "write", "create", "report"),
 	"WA Template": ("read", "write", "create", "report"),
+	"Nudg Inbox": ("read", "report"),
+	"Nudg Conversation": ("read", "write", "create", "report"),
+	"Nudg Message": ("read", "write", "create", "report"),
+	"Nudg External Site": ("read", "report"),
 }
 
 DESK_GRANTS = {
@@ -41,6 +45,10 @@ AGENT_LOCKED = (
 )
 
 MANAGER_GRANTS = {
+	"Nudg Inbox": ("read", "write", "create", "delete", "report", "print"),
+	"Nudg Conversation": ("read", "write", "create", "delete", "report", "print"),
+	"Nudg Message": ("read", "write", "create", "delete", "report", "print"),
+	"Nudg External Site": ("read", "write", "create", "delete", "report", "print"),
 	"WA Account": ("read", "write", "create", "report", "print"),
 	"UTM Campaign": ("read", "write", "create", "delete", "report", "print"),
 	"WA Quick Reply": ("read", "write", "create", "delete", "report", "print"),
@@ -109,6 +117,8 @@ def ensure_performance_indexes() -> None:
 		("WA Message", ["message_id"], "nudg_message_id_idx"),
 		("WA Message", ["to", "creation"], "nudg_message_to_creation_idx"),
 		("WA Message", ["direction", "status", "creation"], "nudg_message_stuck_idx"),
+		("Nudg Message", ["conversation", "creation"], "nudg_msg_conv_creation_idx"),
+		("Nudg Message", ["inbox", "source_id"], "nudg_msg_inbox_source_idx"),
 	)
 	for doctype, fields, index_name in specs:
 		try:
@@ -409,6 +419,40 @@ def setup_standard_custom_fields():
 				"insert_after": "nudg_role",
 				"depends_on": "eval:doc.app_name=='nudg'",
 				"description": "Number granted when the invitation is accepted.",
+			},
+		]
+
+	if frappe.db.exists("DocType", "Contact"):
+		custom_fields["Contact"] = [
+			{
+				"fieldname": "nudg_identifier",
+				"label": "Nudg External Identifier",
+				"fieldtype": "Data",
+				"insert_after": "user",
+			},
+			{
+				"fieldname": "nudg_blocked",
+				"label": "Nudg Blocked",
+				"fieldtype": "Check",
+				"default": "0",
+				"insert_after": "nudg_identifier",
+			},
+		]
+
+	if frappe.db.exists("DocType", "Communication"):
+		custom_fields["Communication"] = [
+			{
+				"fieldname": "nudg_content_type",
+				"label": "Nudg Content Type",
+				"fieldtype": "Data",
+				"default": "text",
+				"insert_after": "communication_medium",
+			},
+			{
+				"fieldname": "nudg_content_attributes",
+				"label": "Nudg Content Attributes",
+				"fieldtype": "JSON",
+				"insert_after": "nudg_content_type",
 			},
 		]
 

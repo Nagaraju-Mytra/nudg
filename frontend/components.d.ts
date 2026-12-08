@@ -35,12 +35,15 @@ declare module 'vue' {
     ProfileDetails: typeof import('./src/components/ProfileDetails.vue')['default']
     RouterLink: typeof import('vue-router')['RouterLink']
     RouterView: typeof import('vue-router')['RouterView']
+    StandaloneExternalSites: typeof import('./src/components/StandaloneExternalSites.vue')['default']
     StatusBadge: typeof import('./src/components/StatusBadge.vue')['default']
     TemplateButtonFields: typeof import('./src/components/templates/TemplateButtonFields.vue')['default']
     TemplateButtonsPreview: typeof import('./src/components/templates/TemplateButtonsPreview.vue')['default']
     TemplateHeaderPreview: typeof import('./src/components/templates/TemplateHeaderPreview.vue')['default']
     TemplateMessageBubble: typeof import('./src/components/templates/TemplateMessageBubble.vue')['default']
     TemplateVariableEditor: typeof import('./src/components/templates/TemplateVariableEditor.vue')['default']
+    WebChatInbox: typeof import('./src/components/inbox/WebChatInbox.vue')['default']
+    WebWidgetPanel: typeof import('./src/components/WebWidgetPanel.vue')['default']
     WhatsAppTemplatePreview: typeof import('./src/components/templates/WhatsAppTemplatePreview.vue')['default']
   }
 }

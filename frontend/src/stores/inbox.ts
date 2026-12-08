@@ -2,7 +2,7 @@ import { computed, ref } from 'vue'
 import { defineStore } from 'pinia'
 import { call, createResource, toast } from 'frappe-ui'
 import { conversationStatusOf } from '@/utils/conversationStatus'
-import { errorText } from '@/utils/format'
+import { errorText } from '@/utils/errors'
 import { sampleInbox, sampleLogs } from '@/mocks/sample'
 import { applyConversation, isNewIncoming, type InboxLiveEvent } from '@/stores/inboxLive'
 import { isLiveSession } from '@/stores/session'
@@ -183,20 +183,13 @@ export const useInboxStore = defineStore('nudg-inbox', () => {
         return
       }
       const remembered = readSavedAccount()
-      if (remembered) account.value = remembered
-      await inboxResource.fetch({ account: accountArg() })
+      account.value = ''
+      await inboxResource.fetch({})
       conversationOffset = inboxResource.data?.conversations?.length || 0
       void fetchTemplates()
-      const next = chooseAccount(inboxResource.data?.accounts || [], remembered)
-      if (next !== account.value) {
-        account.value = next
-        writeSavedAccount(next)
-        await inboxResource.fetch({ account: accountArg() })
-        conversationOffset = inboxResource.data?.conversations?.length || 0
-        void fetchTemplates()
-      } else if (next) {
-        writeSavedAccount(next)
-      }
+      const resolved = chooseAccount(inboxResource.data?.accounts || [], remembered)
+      account.value = resolved
+      writeSavedAccount(resolved || 'all')
     } catch (caught) {
       error.value = errorText(caught)
     } finally {
@@ -209,7 +202,7 @@ export const useInboxStore = defineStore('nudg-inbox', () => {
   async function refresh(options?: { silent?: boolean }) {
     if (!isLiveSession()) return
     try {
-      await inboxResource.fetch({ account: accountArg() })
+      await inboxResource.fetch({})
       conversationOffset = inboxResource.data?.conversations?.length || 0
       void fetchTemplates()
       syncTabTitle()
@@ -230,18 +223,12 @@ export const useInboxStore = defineStore('nudg-inbox', () => {
   }
 
   async function setAccount(name: string) {
-    const next = name && name !== 'all' ? name : chooseAccount(inbox.value?.accounts || [], null)
-    if (!next) {
-      account.value = ''
-      writeSavedAccount('')
-      return
-    }
+    const next = name && name !== 'all' ? name : ''
     account.value = next
-    writeSavedAccount(account.value)
-    const selected = accountArg()
+    writeSavedAccount(next || 'all')
     if (!isLiveSession() || !inbox.value) return
     try {
-      await inboxResource.fetch({ account: selected })
+      await inboxResource.fetch({})
       conversationOffset = inboxResource.data?.conversations?.length || 0
       void fetchTemplates()
       syncTabTitle()

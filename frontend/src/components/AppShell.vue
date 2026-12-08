@@ -26,7 +26,6 @@ import {
   useKeyboardShortcut,
 } from 'frappe-ui'
 import type { DropdownOptions } from 'frappe-ui'
-import AccountSelect from '@/components/AccountSelect.vue'
 import DeskGate from '@/components/DeskGate.vue'
 import EmbeddedSignup from '@/components/EmbeddedSignup.vue'
 import ManualConnectDialog from '@/components/ManualConnectDialog.vue'
@@ -53,6 +52,38 @@ const sessionLive = Boolean(window.csrf_token)
 const sessionUser = readSessionUser()
 const sessionSite = window.sitename || ''
 
+interface WorkspaceChannel {
+  id: string
+  label: string
+  channel_type: 'whatsapp' | 'web_widget'
+  icon: string
+  status: string
+  unread_count: number
+}
+
+const workspaceChannels = ref<WorkspaceChannel[]>([])
+const channelsExpanded = ref(true)
+const capabilities = ref({
+  whatsapp: true,
+  web_widget: true,
+  templates: true,
+  catalogs: true,
+  campaigns: true,
+})
+
+async function loadWorkspaceChannels() {
+  if (!sessionLive) return
+  try {
+    const res = await call<{ channels: WorkspaceChannel[]; capabilities: typeof capabilities.value }>(
+      'nudg.channels.get_workspace_channels',
+    )
+    if (res?.channels) workspaceChannels.value = res.channels
+    if (res?.capabilities) capabilities.value = res.capabilities
+  } catch {
+    /* keep defaults */
+  }
+}
+
 const visibleNav = computed(() =>
   shellNav.filter((link) => {
     if (link.managerOnly && !isManager.value) return false
@@ -65,9 +96,11 @@ const messagingNav = computed(() =>
   visibleNav.value.filter((link) => ['/', '/conversations', '/contacts'].includes(link.to)),
 )
 const studioNav = computed(() =>
-  visibleNav.value.filter((link) =>
-    ['/marketing', '/catalogs', '/template-studio'].includes(link.to),
-  ),
+  visibleNav.value.filter((link) => {
+    if (!['/marketing', '/catalogs', '/template-studio'].includes(link.to)) return false
+    if (!capabilities.value.whatsapp) return false
+    return true
+  }),
 )
 const operationsNav = computed(() => {
   const base = visibleNav.value.filter((link) => ['/analytics', '/integrations', '/automation'].includes(link.to))
@@ -144,9 +177,7 @@ const railAccounts = computed(() => desk.inbox.value?.accounts || [])
 
 const unreadConversationsCount = computed(() => {
   const rows = desk.inbox.value?.conversations || []
-  const selected = desk.account.value
   return rows.reduce((sum, row) => {
-    if (selected && row.profile.whatsapp_account !== selected) return sum
     return Number(row.unread_count || 0) > 0 ? sum + 1 : sum
   }, 0)
 })
@@ -394,6 +425,7 @@ async function onManualConnected() {
 
 onMounted(() => {
   void loadAccounts()
+  void loadWorkspaceChannels()
   syncKeyboard()
   window.visualViewport?.addEventListener('resize', syncKeyboard)
 })
@@ -522,30 +554,81 @@ onUnmounted(() => {
           <Sidebar
             v-model:collapsed="sidebarCollapsed"
             aria-label="Nudg"
-            width="13.5rem"
+            width="11.25rem"
             collapsed-width="0px"
             :class="sidebarCollapsed ? 'border-r-0' : 'border-r border-outline-gray-2'"
           >
             <SidebarHeader
-              :title="selectedAccountLabel || activeDomainGroup?.label || 'Nudg'"
-              :subtitle="activeDomainGroup?.label"
-              :menu-items="workspaceMenu"
+              :title="activeDomainGroup?.label || 'Nudg'"
+              subtitle="Workspace"
             />
 
             <div class="min-h-0 flex-1 overflow-y-auto px-2 pt-1">
               <SidebarSection v-if="activeDomainGroup">
-                <SidebarItem
-                  v-for="link in activeDomainGroup.items"
-                  :key="link.to"
-                  :label="link.label"
-                  :icon="link.icon"
-                  :route="link.to"
-                  :active="isActive(link.to)"
-                >
-                  <template v-if="link.to === '/conversations' && unreadConversationsCount > 0" #suffix>
-                    <Badge theme="green" variant="subtle" size="sm" :label="unreadConversationsCount" />
-                  </template>
-                </SidebarItem>
+                <template v-for="link in activeDomainGroup.items" :key="link.to">
+                  <div v-if="link.to === '/conversations' && activeDomainGroup.id === 'messaging'">
+                    <SidebarItem
+                      :label="link.label"
+                      :icon="link.icon"
+                      :route="link.to"
+                      :active="isActive(link.to) && !route.query.channel"
+                    >
+                      <template #suffix>
+                        <div class="flex items-center gap-1">
+                          <Badge
+                            v-if="unreadConversationsCount > 0"
+                            theme="green"
+                            variant="subtle"
+                            size="sm"
+                            :label="unreadConversationsCount"
+                          />
+                          <button
+                            v-if="workspaceChannels.length"
+                            type="button"
+                            class="rounded p-0.5 text-ink-gray-5 hover:bg-surface-gray-3 hover:text-ink-gray-9"
+                            :aria-label="channelsExpanded ? 'Collapse channels' : 'Expand channels'"
+                            @click.prevent.stop="channelsExpanded = !channelsExpanded"
+                          >
+                            <span
+                              class="size-3.5 block transition-transform"
+                              :class="channelsExpanded ? 'lucide-chevron-down' : 'lucide-chevron-right'"
+                              aria-hidden="true"
+                            />
+                          </button>
+                        </div>
+                      </template>
+                    </SidebarItem>
+
+                    <div v-if="channelsExpanded && workspaceChannels.length" class="ml-3 mt-0.5 border-l border-outline-gray-2 pl-2 space-y-0.5">
+                      <SidebarItem
+                        v-for="ch in workspaceChannels"
+                        :key="`${ch.channel_type}:${ch.id}`"
+                        :label="ch.label"
+                        :icon="ch.icon"
+                        :route="`/conversations?channel=${encodeURIComponent(ch.channel_type)}&id=${encodeURIComponent(ch.id)}`"
+                        :active="route.path === '/conversations' && route.query.channel === ch.channel_type && route.query.id === ch.id"
+                      >
+                        <template v-if="ch.unread_count > 0" #suffix>
+                          <Badge theme="green" variant="subtle" size="sm" :label="ch.unread_count" />
+                        </template>
+                      </SidebarItem>
+                      <SidebarItem
+                        v-if="isManager"
+                        label="Add channel"
+                        icon="lucide-plus"
+                        route="/integrations"
+                      />
+                    </div>
+                  </div>
+
+                  <SidebarItem
+                    v-else
+                    :label="link.label"
+                    :icon="link.icon"
+                    :route="link.to"
+                    :active="isActive(link.to)"
+                  />
+                </template>
               </SidebarSection>
             </div>
           </Sidebar>
@@ -670,9 +753,6 @@ onUnmounted(() => {
         </div>
 
         <div class="ml-auto flex shrink-0 items-center gap-2">
-          <div class="w-32 max-w-[42vw] min-w-0 overflow-hidden">
-            <AccountSelect inline />
-          </div>
           <Button
             variant="ghost"
             size="sm"

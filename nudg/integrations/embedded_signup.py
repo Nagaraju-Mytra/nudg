@@ -14,7 +14,7 @@ import requests
 import frappe
 from frappe import _
 
-GRAPH_DEFAULT = "v23.0"
+GRAPH_DEFAULT = "v26.0"
 SETTINGS_DOCTYPE = "WA Signup Settings"
 LEGACY_SETTINGS_DOCTYPE = "WhatsApp Signup Settings"
 _TOKEN_RE = re.compile(r"EAA[A-Za-z0-9]+")
@@ -104,7 +104,7 @@ def save_settings(app_id: str, config_id: str, app_secret: str | None = None, gr
 	if not config_id.isdigit():
 		frappe.throw(_("Enter the numeric Embedded Signup configuration ID."))
 	if not version.startswith("v"):
-		frappe.throw(_("Graph API version should look like v23.0."))
+		frappe.throw(_("Graph API version should look like v26.0."))
 
 	doc = frappe.get_single(SETTINGS_DOCTYPE)
 	doc.enabled = 1
@@ -611,6 +611,10 @@ def _upsert_account(
 	# Embedded Signup is the only writer of these Meta fields after this save.
 	doc.flags.allow_embedded_credential_update = True
 	meta = frappe.get_meta("WA Account")
+	if meta.get_field("app") and not doc.get("app"):
+		doc.app = "nudg" if "nudg" in frappe.get_installed_apps() else "whatsapp"
+	if meta.get_field("disabled"):
+		doc.disabled = 0
 	if meta.get_field("embedded_signup"):
 		doc.embedded_signup = 1
 	if pin and meta.get_field("two_step_pin"):

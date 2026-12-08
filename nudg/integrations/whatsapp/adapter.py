@@ -292,6 +292,16 @@ def _deliver(account: str, payload: dict) -> str:
 	return str(message_id)
 
 
+def graph_client(account: str):
+	"""The official app's Graph client for one account, so calls are logged to WA Log."""
+	if not is_installed():
+		frappe.throw(_("The official 'whatsapp' app is not installed on this site."))
+	from whatsapp.whatsapp.doctype.wa_message.wa_message import _get_whatsapp_client
+
+	account_doc = frappe.get_doc("WA Account", account)
+	return _get_whatsapp_client(account_doc, frappe.get_single("WA Settings"))
+
+
 def _meta_phone(phone: str) -> str:
 	digits = "".join(ch for ch in str(phone or "") if ch.isdigit())
 	return digits or str(phone or "")

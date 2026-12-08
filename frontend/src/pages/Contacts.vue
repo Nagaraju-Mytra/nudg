@@ -32,11 +32,11 @@ import {
   type DirectoryRecipientList,
 } from '@/services/directoryApi'
 import { useDesk } from '@/stores/desk'
-import { accountArg } from '@/utils/accountSelection'
+import { accountArg, defaultWriteAccount } from '@/utils/accountSelection'
 import { bootDirectoryAccess, type DirectoryAccess, type DocAccess } from '@/utils/directoryAccess'
 import DeskEmpty from '@/components/desk/DeskEmpty.vue'
 import DeskPage from '@/components/desk/DeskPage.vue'
-import { errorText, rawErrorText } from '@/utils/format'
+import { errorText } from '@/utils/errors'
 
 const desk = useDesk()
 const live = Boolean(window.csrf_token)
@@ -111,8 +111,15 @@ const visibleProfiles = computed(() => profiles.value)
 const visibleLists = computed(() => lists.value)
 
 function defaultAccount() {
-  return currentAccount.value
+  return defaultWriteAccount(desk.inbox.value?.accounts || [], currentAccount.value)
 }
+
+const accountOptions = computed(() =>
+  (desk.inbox.value?.accounts || []).map((row) => ({
+    label: row.account_name || row.name,
+    value: row.name,
+  })),
+)
 
 function blankProfile() {
   profileForm.value = {
@@ -169,7 +176,7 @@ async function loadAccess() {
     if (row?.profile && row?.recipient_list) access.value = row
     else accessError.value = 'Contacts permissions did not load.'
   } catch (caught) {
-    const message = rawErrorText(caught)
+    const message = errorText(caught)
     accessError.value =
       message && message !== 'Catalog product could not be sent.'
         ? message
@@ -654,9 +661,16 @@ onMounted(async () => {
         <Alert v-if="formLocked" theme="amber" title="View only">
           You don't have permission to {{ creating ? 'create' : 'edit' }} this contact.
         </Alert>
-        <Alert v-else-if="!currentAccount" theme="amber" title="No account selected">
-          Select a WhatsApp number in the top bar before saving.
+        <Alert v-else-if="!profileForm.whatsapp_account && !defaultAccount()" theme="amber" title="No account available">
+          Connect or get assigned a WhatsApp number before saving.
         </Alert>
+        <FormControl
+          v-model="profileForm.whatsapp_account"
+          type="select"
+          label="WhatsApp account"
+          :options="accountOptions"
+          :disabled="formLocked || !accountOptions.length"
+        />
         <FormControl v-model="profileForm.profile_name" type="text" label="Name" placeholder="Contact name" :disabled="formLocked" />
         <FormControl v-model="profileForm.phone_number" type="text" label="Phone number" placeholder="+91…" :disabled="formLocked" />
         <FormControl
@@ -701,9 +715,16 @@ onMounted(async () => {
         <Alert v-if="formLocked" theme="amber" title="View only">
           You don't have permission to {{ creating ? 'create' : 'edit' }} this recipient list.
         </Alert>
-        <Alert v-else-if="!currentAccount" theme="amber" title="No account selected">
-          Select a WhatsApp number in the top bar before saving.
+        <Alert v-else-if="!listForm.whatsapp_account && !defaultAccount()" theme="amber" title="No account available">
+          Connect or get assigned a WhatsApp number before saving.
         </Alert>
+        <FormControl
+          v-model="listForm.whatsapp_account"
+          type="select"
+          label="WhatsApp account"
+          :options="accountOptions"
+          :disabled="formLocked || !accountOptions.length"
+        />
         <FormControl v-model="listForm.list_name" type="text" label="List name" placeholder="VIP customers" :disabled="formLocked" />
         <FormControl
           v-model="listForm.description"
@@ -779,8 +800,8 @@ onMounted(async () => {
 
     <Dialog v-model="importDialogOpen" title="Import contacts" size="md">
       <div class="space-y-4 py-1">
-        <Alert v-if="!currentAccount" theme="amber" title="No account selected">
-          Select a WhatsApp number in the top bar before importing.
+        <Alert v-if="!defaultAccount()" theme="amber" title="No account available">
+          Connect or get assigned a WhatsApp number before importing.
         </Alert>
         <div class="flex items-center justify-between gap-2 rounded-lg border border-outline-gray-2 bg-surface-gray-1 px-3 py-2.5">
           <div class="min-w-0">
@@ -834,7 +855,7 @@ onMounted(async () => {
             theme="green"
             label="Import"
             :loading="importing"
-            :disabled="!importFileUrl || !currentAccount"
+            :disabled="!importFileUrl || !defaultAccount()"
             @click="runImportContacts"
           />
         </div>

@@ -5,10 +5,10 @@ import { Alert, Badge, Button, Password, TextInput, call, Dialog, toast } from '
 import EmptyState from '@/components/EmptyState.vue'
 import ErrorState from '@/components/ErrorState.vue'
 import LoadingState from '@/components/LoadingState.vue'
-import { errorText } from '@/utils/format'
+import { errorText } from '@/utils/errors'
 import { accountArg, labelForAccount } from '@/utils/accountSelection'
-import { userFacingError } from '@/utils/errors'
 import { useDesk } from '@/stores/desk'
+import StandaloneExternalSites from '@/components/StandaloneExternalSites.vue'
 
 const desk = useDesk()
 const route = useRoute()
@@ -344,6 +344,7 @@ onMounted(async () => {
   <div class="flex h-full min-h-0 flex-col bg-surface-base">
     <div class="min-h-0 flex-1 overflow-auto p-4 sm:p-6">
       <div class="mx-auto flex max-w-4xl flex-col gap-6">
+        <StandaloneExternalSites />
 
         <!-- Top Header Banner -->
         <header class="flex flex-wrap items-center justify-between gap-4 rounded-xl border border-outline-gray-2 bg-surface-base p-5 shadow-sm">
@@ -432,7 +433,7 @@ onMounted(async () => {
                   class="mt-3"
                   theme="red"
                   title="Connection issue detected"
-                  :description="userFacingError(site.last_error, 'Could not authenticate with this site.')"
+                  :description="errorText(site.last_error, 'Could not authenticate with this site.')"
                   :primary-action="{ label: 'Refresh', onClick: () => load() }"
                 />
               </div>

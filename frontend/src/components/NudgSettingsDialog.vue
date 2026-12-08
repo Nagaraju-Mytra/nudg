@@ -34,7 +34,7 @@ import {
 } from '@/services/catalogApi'
 import { isManager, useDesk } from '@/stores/desk'
 import { accountArg } from '@/utils/accountSelection'
-import { errorText } from '@/utils/format'
+import { errorText } from '@/utils/errors'
 import { sessionUser as readSessionUser } from '@/utils/frappeSession'
 
 export type SettingsDialogTab =

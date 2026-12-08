@@ -132,6 +132,14 @@ function toggleSection(key: 'chats' | 'contacts') {
 
             <div class="flex min-w-0 flex-1 items-start justify-between gap-2">
               <div class="min-w-0 flex-1">
+                <div v-if="(row as any).inbox_label" class="mb-0.5 flex items-center gap-1 text-[11px] text-ink-gray-5">
+                  <span
+                    class="size-3 shrink-0"
+                    :class="(row as any).channel === 'web_widget' ? 'lucide-globe text-sky-600' : 'lucide-message-circle text-green-600'"
+                    aria-hidden="true"
+                  />
+                  <span class="truncate">{{ (row as any).inbox_label }}</span>
+                </div>
                 <span
                   class="flex items-center gap-1.5 truncate text-sm leading-snug"
                   :class="[

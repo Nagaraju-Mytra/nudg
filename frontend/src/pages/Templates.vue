@@ -2,12 +2,14 @@
 import { computed, onMounted, ref } from 'vue'
 import { useMediaQuery } from '@vueuse/core'
 import { Alert, Badge, Button, Dialog, FileUploader, FormControl, Select, TextInput, toast } from 'frappe-ui'
+import AccountSelect from '@/components/AccountSelect.vue'
 import DeskTemplatePreview from '@/components/DeskTemplatePreview.vue'
 import DeskEmpty from '@/components/desk/DeskEmpty.vue'
 import DeskPage from '@/components/desk/DeskPage.vue'
 import DeskSplit from '@/components/desk/DeskSplit.vue'
 import TemplateButtonFields from '@/components/templates/TemplateButtonFields.vue'
-import { errorText, initials } from '@/utils/format'
+import { initials } from '@/utils/format'
+import { errorText } from '@/utils/errors'
 import { displayTitle } from '@/utils/titles'
 import { fillVariables, mediaFileName, resolveSampleValues, variableNames } from '@/utils/templatePreview'
 import {
@@ -43,7 +45,7 @@ const theme: Record<string, 'green' | 'amber' | 'red' | 'gray'> = {
   Deleted: 'gray',
 }
 
-const { selectedAccount: currentAccount, selectedAccountLabel } = useAccountGate()
+const { selectedAccount: currentAccount, accountOptions, pickCreateAccount } = useAccountGate()
 
 // Templates for the navbar number only (templates without an account are shared).
 const templates = computed(() =>
@@ -317,7 +319,7 @@ function validateTemplateForm(forMeta: boolean): string | null {
     return 'Label and message are required.'
   }
   if (!templateForm.value.whatsapp_account) {
-    return 'Select a WhatsApp number in the top bar first.'
+    return 'Select a WhatsApp account.'
   }
   const buttons = templateForm.value.buttons.filter((row) => row.button_text.trim())
   if (buttons.length > 3) {
@@ -355,7 +357,7 @@ async function openTemplateEditor(template?: Template) {
     header_type: template?.header_type || 'Text',
     header_media: template?.header_media || '',
     language: template?.language || defaultLanguageCode(),
-    whatsapp_account: currentAccount.value || '',
+    whatsapp_account: template?.whatsapp_account || pickCreateAccount() || '',
     status: template?.status || '',
     whatsapp_template_id: '',
     buttons: (template?.buttons || []).map((row) => ({
@@ -395,7 +397,6 @@ async function openTemplateEditor(template?: Template) {
 }
 
 async function persistTemplate(submitToMeta: boolean) {
-  templateForm.value.whatsapp_account = currentAccount.value
   const issue = validateTemplateForm(submitToMeta)
   if (issue) {
     toast.error(issue)
@@ -535,6 +536,9 @@ function languageLabel(code?: string) {
           >
             <span class="lucide-x size-3" />
           </button>
+        </div>
+        <div class="w-40 shrink-0">
+          <AccountSelect inline />
         </div>
         <Select
           class="w-36 shrink-0 text-xs"
@@ -804,9 +808,15 @@ function languageLabel(code?: string) {
           <p v-else class="text-ink-gray-6">
             Save a local draft first, then submit to Meta when the content is ready for review.
           </p>
-          <p class="text-xs text-ink-gray-5">
-            WhatsApp account: {{ displayTitle(selectedAccountLabel) || 'Select a number in the top bar' }}
-          </p>
+          <FormControl
+            v-model="templateForm.whatsapp_account"
+            type="select"
+            label="WhatsApp account"
+            :options="accountOptions"
+            placeholder="Select WhatsApp account"
+            required
+            :disabled="Boolean(templateForm.name) || Boolean(currentAccount) || accountOptions.length <= 1"
+          />
 
           <FormControl
             v-model="templateForm.template_label"

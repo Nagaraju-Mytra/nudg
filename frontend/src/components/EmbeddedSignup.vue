@@ -1,7 +1,7 @@
 <script setup lang="ts">
 import { computed, onMounted, onUnmounted, ref } from 'vue'
 import { Alert, Button, call, toast } from 'frappe-ui'
-import { userFacingError } from '@/utils/errors'
+import { errorText } from '@/utils/errors'
 
 const emit = defineEmits<{ connected: []; manual: [] }>()
 
@@ -68,7 +68,7 @@ async function loadConfig() {
     const res = (await call('nudg.desk_api.get_embedded_signup_config')) as SignupConfig
     config.value = res
   } catch (err) {
-    error.value = userFacingError(err, 'Could not load Embedded Signup settings.')
+    error.value = errorText(err, 'Could not load Embedded Signup settings.')
   }
 }
 
@@ -143,7 +143,7 @@ async function launchSignup() {
     )
   } catch (err) {
     busy.value = false
-    error.value = userFacingError(err, 'Could not open Facebook login.')
+    error.value = errorText(err, 'Could not open Facebook login.')
   }
 }
 
@@ -163,7 +163,7 @@ async function finishSignup() {
     })) as { account_name?: string; pin?: string; warnings?: string[]; coexistence?: boolean }
     pin.value = result.coexistence ? '' : result.pin || ''
     const warning = (result.warnings || [])
-      .map((item) => userFacingError(item, 'WhatsApp could not finish setup. Try connecting again.'))
+      .map((item) => errorText(item, 'WhatsApp could not finish setup. Try connecting again.'))
       .find(Boolean)
     if (warning) {
       status.value = ''
@@ -177,7 +177,7 @@ async function finishSignup() {
     }
     emit('connected')
   } catch (err) {
-    error.value = userFacingError(err, 'Could not finish connecting WhatsApp.')
+    error.value = errorText(err, 'Could not finish connecting WhatsApp.')
     toast.error(error.value)
   } finally {
     pendingCode = ''

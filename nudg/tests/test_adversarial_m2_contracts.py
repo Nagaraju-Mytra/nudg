@@ -423,6 +423,7 @@ class TestAdversarialM2Contracts(unittest.TestCase):
 			catalog_id="CATALOG_123",
 			sections=[{"title": "Electronics", "product_items": [{"product_retailer_id": "SKU_1"}]}],
 			body_text="Our latest electronics",
+			header_text="New arrivals",
 		)
 		mpm_str = json.dumps(mpm)
 		self.assertNotIn("note", mpm_str.lower())

@@ -1,12 +1,14 @@
 <script setup lang="ts">
 import { computed, onMounted, ref, watch } from 'vue'
 import { Badge, Button, Checkbox, Dialog, FormControl, Switch, TabButtons, TimePicker, dialog, toast } from 'frappe-ui'
+import AccountSelect from '@/components/AccountSelect.vue'
 import DeskCard from '@/components/desk/DeskCard.vue'
 import DeskEmpty from '@/components/desk/DeskEmpty.vue'
 import DeskPage from '@/components/desk/DeskPage.vue'
 import EmptyState from '@/components/EmptyState.vue'
 import MetaFlowsPanel from '@/components/MetaFlowsPanel.vue'
-import { formatDay, formatTime, rawErrorText } from '@/utils/format'
+import { formatDay, formatTime } from '@/utils/format'
+import { errorText } from '@/utils/errors'
 import { displayTitle } from '@/utils/titles'
 import {
   cancelChatbotSession,
@@ -134,7 +136,7 @@ async function loadAccount() {
     transfers.value = handoff?.transfers || []
     sessions.value = handoff?.sessions || []
   } catch (err) {
-    error.value = rawErrorText(err)
+    error.value = errorText(err)
   } finally {
     loading.value = false
   }
@@ -155,7 +157,7 @@ async function saveBot() {
     bot.value.ai_api_key = ''
     toast.success('Chatbot saved')
   } catch (err) {
-    toast.error(rawErrorText(err))
+    toast.error(errorText(err))
   } finally {
     saving.value = false
   }
@@ -189,7 +191,7 @@ async function saveKeyword() {
     keywords.value = (await listChatbotKeywords(account.value)) || []
     toast.success('Keyword saved')
   } catch (err) {
-    toast.error(rawErrorText(err))
+    toast.error(errorText(err))
   } finally {
     saving.value = false
   }
@@ -212,7 +214,7 @@ async function resume(name: string) {
     transfers.value = transfers.value.map((row) => (row.name === name ? { ...row, status: 'Resumed' } : row))
     toast.success('Bot is answering this chat again')
   } catch (err) {
-    toast.error(rawErrorText(err))
+    toast.error(errorText(err))
   }
 }
 
@@ -222,7 +224,7 @@ async function cancelSession(name: string) {
     sessions.value = sessions.value.filter((row) => row.name !== name)
     toast.success('Flow stopped')
   } catch (err) {
-    toast.error(rawErrorText(err))
+    toast.error(errorText(err))
   }
 }
 
@@ -261,6 +263,11 @@ onMounted(async () => {
   <DeskPage variant="scroll">
     <template #tabs>
       <TabButtons v-model="tab" variant="underline" :options="tabOptions" />
+    </template>
+    <template #actions>
+      <div class="w-40 shrink-0">
+        <AccountSelect inline />
+      </div>
     </template>
 
     <DeskEmpty v-if="!account" kind="account" :description="accountGateDescription" />

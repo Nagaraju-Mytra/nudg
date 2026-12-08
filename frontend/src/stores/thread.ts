@@ -1,7 +1,8 @@
 import { computed, ref, watch } from 'vue'
 import { defineStore } from 'pinia'
 import { call, createResource, toast } from 'frappe-ui'
-import { contentKind, errorText, serviceWindow } from '@/utils/format'
+import { contentKind, serviceWindow } from '@/utils/format'
+import { errorText } from '@/utils/errors'
 import {
   rememberSampleMessage,
   sampleInbox,

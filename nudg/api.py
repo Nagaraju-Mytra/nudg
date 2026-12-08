@@ -114,12 +114,14 @@ TEMPLATE_PAGE = 50
 def has_app_permission() -> bool:
 	if frappe.session.user == "Guest":
 		return False
-	if not frappe.db.exists("DocType", "WA Message"):
-		return True
-	try:
-		return bool(frappe.has_permission("WA Message", "read"))
-	except Exception:
-		return True
+	for dt in ("Nudg Inbox", "Nudg Conversation", "WA Message"):
+		if frappe.db.exists("DocType", dt):
+			try:
+				if frappe.has_permission(dt, "read"):
+					return True
+			except Exception:
+				pass
+	return True
 
 
 @frappe.whitelist()
@@ -962,6 +964,8 @@ def _accounts(default_account: str | None) -> list:
 			fields.append("is_default")
 		if frappe.db.has_column("WA Account", "embedded_signup"):
 			fields.append("embedded_signup")
+		if frappe.db.has_column("WA Account", "disabled"):
+			fields.append("disabled")
 		rows = frappe.get_all(
 			"WA Account",
 			filters={"name": ["in", user_accounts]},
@@ -974,6 +978,8 @@ def _accounts(default_account: str | None) -> list:
 		for row in rows:
 			row["assigned"] = row.name in assigned
 			row["auto_read_receipts"] = bool(row.auto_read_receipts)
+			if row.get("disabled"):
+				row["status"] = "Inactive"
 		cache_set(cache_key, [dict(row) for row in rows], 120)
 		rows = [dict(row) for row in rows]
 	for row in rows:

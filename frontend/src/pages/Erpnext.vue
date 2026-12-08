@@ -5,10 +5,9 @@ import EmptyState from '@/components/EmptyState.vue'
 import ErrorState from '@/components/ErrorState.vue'
 import LoadingState from '@/components/LoadingState.vue'
 import WhatsAppTemplatePreview from '@/components/templates/WhatsAppTemplatePreview.vue'
-import { errorText } from '@/utils/format'
+import { errorText } from '@/utils/errors'
 import { displayTitle } from '@/utils/titles'
 import { accountArg, labelForAccount } from '@/utils/accountSelection'
-import { userFacingError } from '@/utils/errors'
 import { fallbackSample } from '@/utils/templatePreview'
 import { useDesk } from '@/stores/desk'
 import type { Template } from '@/types'
@@ -573,7 +572,7 @@ onMounted(load)
                     class="mt-2"
                     theme="red"
                     title="Couldn't connect to this site"
-                    :description="`${userFacingError(site.last_error, 'This site could not connect.')} Update the API key above and connect again.`"
+                    :description="`${errorText(site.last_error, 'This site could not connect.')} Update the API key above and connect again.`"
                     :primary-action="{ label: 'Refresh status', onClick: () => load() }"
                   />
                 </div>

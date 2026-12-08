@@ -588,6 +588,7 @@ class RemoteStore:
 				{
 					"doctype": "WA Account",
 					"account_name": account_name,
+					"app": "nudg",
 					"status": "Active",
 					"phone_id": phone_id or "",
 				},

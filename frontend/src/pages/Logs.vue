@@ -3,7 +3,7 @@ import { computed, onMounted, ref, watch } from 'vue'
 import { Alert, Badge, Button, Dialog, FormControl, TabButtons, TextInput, toast } from 'frappe-ui'
 import { NumberCard } from 'frappe-ui/charts'
 import DeskCard from '@/components/desk/DeskCard.vue'
-import { userFacingError } from '@/utils/errors'
+import { errorText } from '@/utils/errors'
 import { formatDay, formatTime, whatsappScreen } from '@/utils/format'
 import { displayTitle } from '@/utils/titles'
 import { isManager, useDesk } from '@/stores/desk'
@@ -164,7 +164,7 @@ function referenceLabel(row: LogRow) {
 
 function displayMessage(row: LogRow) {
   const raw = row.message || row.response_data || ''
-  return userFacingError(raw, row.level === 'Error' ? 'Something went wrong.' : 'Audit event logged')
+  return errorText(raw, row.level === 'Error' ? 'Something went wrong.' : 'Audit event logged')
 }
 
 function parsePayload(raw?: string) {

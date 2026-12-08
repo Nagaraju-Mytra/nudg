@@ -544,3 +544,84 @@ def has_tenant_permission(doc: Any, ptype: str = "read", user: str | None = None
 		return True
 
 	return doc_acc in get_user_wa_accounts(user)
+
+
+def get_user_nudg_inboxes(user: str | None = None) -> list[str]:
+	if not frappe.db or not frappe.db.exists("DocType", "Nudg Inbox"):
+		return []
+
+	user = user or getattr(getattr(frappe, "session", None), "user", None) or "Guest"
+	if user in ("Guest", None):
+		return []
+
+	roles = _get_roles(user)
+	if user == "Administrator" or "System Manager" in roles:
+		return frappe.get_all("Nudg Inbox", pluck="name", order_by="inbox_name asc")
+
+	cache_key = f"nudg:inboxes:{user}"
+	cached = cache_get(cache_key)
+	if isinstance(cached, list):
+		return list(cached)
+
+	owned = set(frappe.get_all("Nudg Inbox", filters={"owner": user}, pluck="name") or [])
+	member_of = set(
+		frappe.get_all(
+			"Nudg Inbox Member",
+			filters={"user": user, "parenttype": "Nudg Inbox"},
+			pluck="parent",
+		)
+		or []
+	)
+	inboxes = sorted(owned | member_of)
+	cache_set(cache_key, inboxes, 120)
+	return inboxes
+
+
+def on_nudg_inbox_change(doc=None, method=None) -> None:
+	cache_delete_prefix("nudg:inboxes")
+
+
+def get_tenant_inbox_query(user: str | None = None) -> str:
+	user = user or getattr(getattr(frappe, "session", None), "user", None) or "Guest"
+	if user == "Administrator" or "System Manager" in _get_roles(user):
+		return ""
+	inboxes = get_user_nudg_inboxes(user)
+	if not inboxes:
+		return "1=0"
+	escaped = ", ".join(frappe.db.escape(name) for name in inboxes)
+	return f"`tabNudg Inbox`.name IN ({escaped})"
+
+
+def get_tenant_nudg_conversation_query(user: str | None = None) -> str:
+	user = user or getattr(getattr(frappe, "session", None), "user", None) or "Guest"
+	if user == "Administrator" or "System Manager" in _get_roles(user):
+		return ""
+	inboxes = get_user_nudg_inboxes(user)
+	if not inboxes:
+		return "1=0"
+	escaped = ", ".join(frappe.db.escape(name) for name in inboxes)
+	return f"`tabNudg Conversation`.inbox IN ({escaped})"
+
+
+def get_tenant_nudg_message_query(user: str | None = None) -> str:
+	user = user or getattr(getattr(frappe, "session", None), "user", None) or "Guest"
+	if user == "Administrator" or "System Manager" in _get_roles(user):
+		return ""
+	inboxes = get_user_nudg_inboxes(user)
+	if not inboxes:
+		return "1=0"
+	escaped = ", ".join(frappe.db.escape(name) for name in inboxes)
+	return f"`tabNudg Message`.inbox IN ({escaped})"
+
+
+def has_nudg_inbox_permission(doc: Any, ptype: str = "read", user: str | None = None) -> bool:
+	user = user or getattr(getattr(frappe, "session", None), "user", None) or "Guest"
+	if user == "Administrator" or "System Manager" in _get_roles(user):
+		return True
+	inboxes = get_user_nudg_inboxes(user)
+	if getattr(doc, "doctype", None) == "Nudg Inbox":
+		if doc.is_new():
+			return "WhatsApp Manager" in _get_roles(user)
+		return doc.name in inboxes
+	inbox = getattr(doc, "inbox", None)
+	return bool(inbox and inbox in inboxes)
