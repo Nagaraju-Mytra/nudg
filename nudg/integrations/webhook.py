@@ -206,8 +206,10 @@ def _resolve_channel(phone_number_id: str | None) -> Any:
 		account_name = None
 		if phone_number_id:
 			account_name = frappe.db.get_value("WA Account", {"phone_id": phone_number_id}, "name")
-		if not account_name and frappe.db.exists("DocType", "WA Settings"):
+		if not account_name and frappe.db.exists("DocType", "WA Settings") and frappe.get_meta("WA Settings").has_field("default_account"):
 			account_name = frappe.db.get_single_value("WA Settings", "default_account")
+		if not account_name and frappe.db.has_column("WA Account", "is_default"):
+			account_name = frappe.db.get_value("WA Account", {"is_default": 1}, "name")
 		if account_name and frappe.db.exists("WA Account", account_name):
 			try:
 				return frappe.get_cached_doc("WA Account", account_name)

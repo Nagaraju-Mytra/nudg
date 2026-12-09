@@ -34,7 +34,7 @@ import EmptyState from '@/components/EmptyState.vue'
 import { isManager, useDesk } from '@/stores/desk'
 import { shellNav } from '@/router'
 import { canOpenContacts } from '@/utils/directoryAccess'
-import { sessionUser as readSessionUser } from '@/utils/frappeSession'
+import { sessionFullName, sessionUser as readSessionUser, sessionUserImage } from '@/utils/frappeSession'
 import logoUrl from '@/assets/logo.svg'
 
 const desk = useDesk()
@@ -52,36 +52,16 @@ const sessionLive = Boolean(window.csrf_token)
 const sessionUser = readSessionUser()
 const sessionSite = window.sitename || ''
 
-interface WorkspaceChannel {
-  id: string
-  label: string
-  channel_type: 'whatsapp' | 'web_widget'
-  icon: string
-  status: string
-  unread_count: number
-}
+import {
+  capabilities,
+  refreshWorkspaceChannels,
+  workspaceChannels,
+} from '@/stores/channels'
 
-const workspaceChannels = ref<WorkspaceChannel[]>([])
 const channelsExpanded = ref(true)
-const capabilities = ref({
-  whatsapp: true,
-  web_widget: true,
-  templates: true,
-  catalogs: true,
-  campaigns: true,
-})
 
 async function loadWorkspaceChannels() {
-  if (!sessionLive) return
-  try {
-    const res = await call<{ channels: WorkspaceChannel[]; capabilities: typeof capabilities.value }>(
-      'nudg.channels.get_workspace_channels',
-    )
-    if (res?.channels) workspaceChannels.value = res.channels
-    if (res?.capabilities) capabilities.value = res.capabilities
-  } catch {
-    /* keep defaults */
-  }
+  await refreshWorkspaceChannels()
 }
 
 const visibleNav = computed(() =>
@@ -103,12 +83,15 @@ const studioNav = computed(() =>
   }),
 )
 const operationsNav = computed(() => {
-  const base = visibleNav.value.filter((link) => ['/analytics', '/integrations', '/automation'].includes(link.to))
+  const base = visibleNav.value.filter((link) => {
+    if (link.to === '/automation' && !capabilities.value.whatsapp) return false
+    return ['/analytics', '/integrations', '/automation'].includes(link.to)
+  })
   if (isManager.value) {
     return [
       ...base,
       { to: '/external-sites', label: 'External Sites', icon: 'lucide-globe' },
-      { to: '/integrations/logs', label: 'Logs', icon: 'lucide-scroll-text' },
+      ...(capabilities.value.whatsapp ? [{ to: '/integrations/logs', label: 'Logs', icon: 'lucide-scroll-text' }] : []),
     ]
   }
   return base
@@ -219,13 +202,17 @@ async function loadAccounts() {
 }
 
 async function signOut() {
-  await call('logout')
-  window.location.href = '/login'
+  try {
+    await call('logout')
+  } finally {
+    window.location.href = '/login'
+  }
 }
 
 const title = computed(() => route.meta.title || 'Nudg')
 const breadcrumb = computed(() => route.meta.parent || null)
-const userLabel = sessionLive ? sessionUser || 'Signed in' : 'Local preview'
+const userLabel = sessionLive ? sessionFullName() || sessionUser || 'Signed in' : 'Local preview'
+const userImage = sessionLive ? sessionUserImage() || undefined : undefined
 
 const userMenu = computed<DropdownOptions>(() =>
   sessionLive
@@ -423,15 +410,22 @@ async function onManualConnected() {
   await desk.load()
 }
 
+function onChannelsUpdated() {
+  void loadAccounts()
+  void loadWorkspaceChannels()
+}
+
 onMounted(() => {
   void loadAccounts()
   void loadWorkspaceChannels()
   syncKeyboard()
   window.visualViewport?.addEventListener('resize', syncKeyboard)
+  window.addEventListener('nudg:channels-updated', onChannelsUpdated)
 })
 
 onUnmounted(() => {
   window.visualViewport?.removeEventListener('resize', syncKeyboard)
+  window.removeEventListener('nudg:channels-updated', onChannelsUpdated)
 })
 </script>
 
@@ -484,7 +478,7 @@ onUnmounted(() => {
                     :label="userLabel"
                     :active="profileOpen || settingsOpen"
                   >
-                    <Avatar :label="userLabel" size="sm" />
+                    <Avatar :label="userLabel" :image="userImage" size="sm" />
                   </SidebarRailItem>
                 </button>
               </template>
@@ -492,7 +486,7 @@ onUnmounted(() => {
                 <div class="w-60 overflow-hidden rounded-lg bg-surface-base text-sm">
                   <div class="flex items-center gap-3 border-b border-outline-gray-1 px-3 py-2.5">
                     <div class="relative shrink-0">
-                      <Avatar :label="userLabel" size="md" />
+                      <Avatar :label="userLabel" :image="userImage" size="md" />
                       <span
                         v-if="sessionLive"
                         class="absolute -bottom-0.5 -right-0.5 size-2.5 rounded-full bg-emerald-500 ring-2 ring-white"
@@ -702,26 +696,7 @@ onUnmounted(() => {
         v-if="route.meta.desk && desk.mode.value === 'sample'"
         class="flex shrink-0 flex-wrap items-center justify-between gap-2 border-b border-amber-200 bg-amber-50/80 px-4 py-1.5 text-xs text-amber-800"
       >
-        <span><strong>Preview Mode</strong> · Sample data shown. Connect WhatsApp in Settings to go live.</span>
-      </div>
-      <div
-        v-else-if="sessionLive && desk.inbox.value && (!desk.inbox.value.accounts || desk.inbox.value.accounts.length === 0)"
-        class="flex shrink-0 flex-wrap items-center justify-between gap-2 border-b border-amber-300 bg-amber-50 px-4 py-2 text-xs text-amber-900"
-      >
-        <div class="flex items-center gap-2">
-          <span class="lucide-alert-circle size-4 shrink-0 text-amber-600" />
-          <span v-if="isManager"><strong>Action required:</strong> Connect a WhatsApp number to start messaging.</span>
-          <span v-else><strong>Notice:</strong> No WhatsApp Account assigned to your profile yet. Please contact your WhatsApp Manager.</span>
-        </div>
-        <Button
-          v-if="isManager"
-          variant="solid"
-          theme="green"
-          size="sm"
-          label="Connect WhatsApp Account"
-          class="shrink-0 font-medium"
-          @click="showAccountModal = true"
-        />
+        <span><strong>Preview Mode</strong> · Sample data shown. Connect a channel in Get Started to go live.</span>
       </div>
 
       <main class="min-h-0 min-w-0 flex-1 overflow-hidden">
@@ -770,25 +745,6 @@ onUnmounted(() => {
           class="flex shrink-0 flex-wrap items-center justify-between gap-2 border-b border-amber-200 bg-amber-50/80 px-4 py-1.5 text-xs text-amber-800"
         >
           <span><strong>Preview Mode</strong> · Sample data shown.</span>
-        </div>
-        <div
-          v-else-if="sessionLive && desk.inbox.value && (!desk.inbox.value.accounts || desk.inbox.value.accounts.length === 0)"
-          class="flex shrink-0 flex-wrap items-center justify-between gap-2 border-b border-amber-300 bg-amber-50 px-4 py-2 text-xs text-amber-900"
-        >
-          <div class="flex items-center gap-2">
-            <span class="lucide-alert-circle size-4 shrink-0 text-amber-600" />
-            <span v-if="isManager"><strong>Action required:</strong> Connect a WhatsApp number.</span>
-            <span v-else><strong>Notice:</strong> No WhatsApp Account assigned yet.</span>
-          </div>
-          <Button
-            v-if="isManager"
-            variant="solid"
-            theme="green"
-            size="sm"
-            label="Connect"
-            class="shrink-0 font-medium"
-            @click="showAccountModal = true"
-          />
         </div>
 
         <main class="min-h-0 min-w-0 flex-1 overflow-hidden">

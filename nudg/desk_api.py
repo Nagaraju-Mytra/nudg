@@ -1068,8 +1068,13 @@ def get_whatsapp_settings() -> dict:
 	if not frappe.db.exists("DocType", "WA Settings"):
 		return {"callback_method": "whatsapp.whatsapp.webhook.handler"}
 	doc = frappe.get_single("WA Settings")
+	default_acc = ""
+	if doc.meta.has_field("default_account"):
+		default_acc = doc.get("default_account") or ""
+	elif frappe.db.exists("DocType", "WA Account") and frappe.db.has_column("WA Account", "is_default"):
+		default_acc = frappe.db.get_value("WA Account", {"is_default": 1}, "name") or ""
 	return {
-		"default_account": doc.default_account or "",
+		"default_account": default_acc,
 		"whatsapp_api_url": doc.whatsapp_api_url or "",
 		"whatsapp_api_version": doc.whatsapp_api_version or "",
 		"webhook_verify_token": doc.webhook_verify_token or "",
@@ -1094,7 +1099,7 @@ def save_whatsapp_settings(
 	if account:
 		_assert_account_access(account)
 	doc = frappe.get_single("WA Settings")
-	if default_account is not None:
+	if default_account is not None and doc.meta.has_field("default_account"):
 		doc.default_account = account or None
 	if whatsapp_api_url is not None:
 		doc.whatsapp_api_url = (whatsapp_api_url or "").strip() or "https://graph.facebook.com"
@@ -1556,6 +1561,19 @@ def refresh_account_meta_status(account: str) -> dict:
 	if account not in allowed:
 		frappe.throw(_("You do not have access to this WhatsApp account."), frappe.PermissionError)
 	return refresh_status(account)
+
+
+@frappe.whitelist()
+def check_whatsapp_connection(account: str, retry_subscribe: int | str | None = 0) -> dict:
+	"""Run live Meta diagnostics for a connected WA Account and optionally retry webhook subscription."""
+	_require_manager()
+	from nudg.security import get_user_wa_accounts
+	from nudg.integrations.embedded_signup import diagnose_account
+
+	allowed = get_user_wa_accounts(frappe.session.user)
+	if account not in allowed and "System Manager" not in frappe.get_roles():
+		frappe.throw("Not permitted to inspect this WhatsApp account.", frappe.PermissionError)
+	return diagnose_account(account, retry_subscribe=bool(frappe.utils.cint(retry_subscribe)))
 
 
 @frappe.whitelist()

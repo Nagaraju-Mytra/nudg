@@ -98,6 +98,25 @@ const accountEditor = ref<{
   embedded_signup: boolean
 } | null>(null)
 const accountEditorOpen = ref(false)
+const checkingAccountHealth = ref(false)
+const accountDiagnostics = ref<{
+  ready: boolean
+  health: 'ready' | 'warning' | 'error'
+  issues: Array<{
+    step: string
+    severity: 'error' | 'warning'
+    code?: number | null
+    title: string
+    detail: string
+    action: string
+  }>
+  checks: {
+    app_subscribed?: boolean | null
+    phone_status?: string
+    override_callback_uri?: string
+    other_subscribed_apps?: string[]
+  }
+} | null>(null)
 
 // Enriched sample quick replies for demo/preview mode
 const fallbackQuickReplies: any[] = [
@@ -234,7 +253,29 @@ async function startAccountEdit(account: any) {
     access_token: '',
     embedded_signup: Boolean(Number(source.embedded_signup)),
   }
+  accountDiagnostics.value = null
   accountEditorOpen.value = true
+}
+
+async function checkAccountHealth(retrySubscribe = false) {
+  if (!accountEditor.value || desk.mode.value !== 'live' || checkingAccountHealth.value) return
+  checkingAccountHealth.value = true
+  try {
+    const res = await call<typeof accountDiagnostics.value>('nudg.desk_api.check_whatsapp_connection', {
+      account: accountEditor.value.name,
+      retry_subscribe: retrySubscribe ? 1 : 0,
+    })
+    accountDiagnostics.value = res
+    if (res?.ready && (!res.issues || res.issues.length === 0)) {
+      toast.success('All live Meta checks passed.')
+    } else if (res?.issues?.length) {
+      toast.warning(res.issues[0].title)
+    }
+  } catch (caught) {
+    toast.error(errorText(caught, 'Could not check live Meta status.'))
+  } finally {
+    checkingAccountHealth.value = false
+  }
 }
 
 async function load() {
@@ -1015,6 +1056,67 @@ onMounted(() => {
         <Checkbox v-model="accountEditor.is_default" label="Default account" />
         <p class="-mt-2 text-xs text-ink-gray-6">The first number you connect is the default. Later numbers stay optional until you check this. Inbox and assignment use the default among the numbers assigned to each person.</p>
         <Checkbox v-model="accountEditor.auto_read_receipts" label="Send read receipts" />
+        <div v-if="desk.mode.value === 'live'" class="rounded-lg border border-outline-gray-2 bg-surface-gray-1 p-3 space-y-2.5">
+          <div class="flex items-center justify-between gap-2">
+            <div>
+              <p class="text-xs font-semibold text-ink-gray-9">Live Meta Connection</p>
+              <p class="text-[11px] text-ink-gray-6">Verify webhook subscription, phone status, and callback overrides directly with Meta.</p>
+            </div>
+            <Button
+              variant="outline"
+              size="sm"
+              :loading="checkingAccountHealth"
+              loading-text="Checking…"
+              label="Check Meta Status"
+              @click="checkAccountHealth(false)"
+            />
+          </div>
+          <div v-if="accountDiagnostics" class="space-y-2">
+            <div class="flex flex-wrap gap-1.5 text-[11px]">
+              <span
+                class="rounded-full px-2 py-0.5 font-medium"
+                :class="accountDiagnostics.checks.app_subscribed ? 'bg-surface-green-2 text-ink-green-7' : 'bg-surface-red-2 text-ink-red-7'"
+              >
+                Webhook: {{ accountDiagnostics.checks.app_subscribed ? 'Subscribed' : 'Not subscribed' }}
+              </span>
+              <span
+                v-if="accountDiagnostics.checks.phone_status"
+                class="rounded-full px-2 py-0.5 font-medium"
+                :class="accountDiagnostics.checks.phone_status === 'CONNECTED' ? 'bg-surface-green-2 text-ink-green-7' : 'bg-surface-red-2 text-ink-red-7'"
+              >
+                Phone: {{ accountDiagnostics.checks.phone_status }}
+              </span>
+            </div>
+            <p v-if="accountDiagnostics.ready && !accountDiagnostics.issues.length" class="text-xs font-medium text-ink-green-7">
+              Ready to send and receive messages.
+            </p>
+            <div
+              v-for="(issue, idx) in accountDiagnostics.issues"
+              :key="idx"
+              class="rounded border bg-surface-white p-2.5"
+              :class="issue.severity === 'error' ? 'border-outline-red-2' : 'border-outline-amber-2'"
+            >
+              <div class="flex items-center justify-between gap-2">
+                <p class="text-xs font-semibold text-ink-gray-9">{{ issue.title }}</p>
+                <span v-if="issue.code" class="rounded bg-surface-gray-2 px-1.5 py-0.5 text-[10px] font-mono text-ink-gray-7">
+                  Meta #{{ issue.code }}
+                </span>
+              </div>
+              <p v-if="issue.detail" class="mt-0.5 text-[11px] text-ink-gray-7">{{ issue.detail }}</p>
+              <p class="mt-1 text-[11px] font-medium text-ink-gray-8">How to fix: {{ issue.action }}</p>
+            </div>
+            <div v-if="accountDiagnostics.checks.app_subscribed === false" class="flex justify-end">
+              <Button
+                variant="solid"
+                theme="blue"
+                size="sm"
+                :loading="checkingAccountHealth"
+                label="Retry Webhook Subscription"
+                @click="checkAccountHealth(true)"
+              />
+            </div>
+          </div>
+        </div>
       </div>
       <template #actions>
         <div class="flex w-full justify-end gap-2">

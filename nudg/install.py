@@ -15,6 +15,7 @@ GRANTS = {
 	"WA Profile": ("read", "write", "create", "report"),
 	"WA Template": ("read", "write", "create", "report"),
 	"Nudg Inbox": ("read", "report"),
+	"Nudg Company": ("read", "report"),
 	"Nudg Conversation": ("read", "write", "create", "report"),
 	"Nudg Message": ("read", "write", "create", "report"),
 	"Nudg External Site": ("read", "report"),
@@ -46,6 +47,7 @@ AGENT_LOCKED = (
 
 MANAGER_GRANTS = {
 	"Nudg Inbox": ("read", "write", "create", "delete", "report", "print"),
+	"Nudg Company": ("read", "write", "create", "report", "print"),
 	"Nudg Conversation": ("read", "write", "create", "delete", "report", "print"),
 	"Nudg Message": ("read", "write", "create", "delete", "report", "print"),
 	"Nudg External Site": ("read", "write", "create", "delete", "report", "print"),
@@ -163,97 +165,32 @@ def _ensure_desk_modules():
 	ensure_module_access()
 
 
+STALE_ACCOUNT_SITE_FIELDS = (
+	"connected_site_tab",
+	"erp_site_name",
+	"erp_status",
+	"erp_site_url",
+	"erp_remote_user",
+	"erp_connected_app",
+	"erp_oauth_user",
+	"erp_credentials_col",
+	"erp_api_key",
+	"erp_api_secret",
+	"erp_inbound_secret",
+	"erp_last_error",
+)
+
+
 def account_site_fields() -> list[dict]:
-	"""Connected ERPNext site, stored on the WhatsApp account."""
+	"""Nudg Company link stored on the WhatsApp account."""
 	return [
 		{
-			"fieldname": "connected_site_tab",
-			"label": "Connected Site",
-			"fieldtype": "Tab Break",
-			"insert_after": "coexistence_error",
-		},
-		{
-			"fieldname": "erp_site_name",
-			"label": "Site Name",
-			"fieldtype": "Data",
-			"insert_after": "connected_site_tab",
-			"in_list_view": 1,
-		},
-		{
-			"fieldname": "erp_status",
-			"label": "Site Status",
-			"fieldtype": "Select",
-			"options": "Pending\nConnected\nDisabled\nError",
-			"default": "Pending",
-			"insert_after": "erp_site_name",
-			"in_list_view": 1,
-			"description": "Set when the site is checked. Connected means the API user can use WA Account. Error means the site or API could not be used.",
-		},
-		{
-			"fieldname": "erp_site_url",
-			"label": "Site URL",
-			"fieldtype": "Data",
-			"length": 300,
-			"insert_after": "erp_status",
-		},
-		{
-			"fieldname": "erp_remote_user",
-			"label": "Remote User",
-			"fieldtype": "Data",
-			"read_only": 1,
-			"insert_after": "erp_site_url",
-		},
-		{
-			"fieldname": "erp_connected_app",
-			"label": "Connected App",
+			"fieldname": "nudg_company",
+			"label": "Nudg Company",
 			"fieldtype": "Link",
-			"options": "Connected App",
-			"read_only": 1,
-			"insert_after": "erp_remote_user",
-		},
-		{
-			"fieldname": "erp_oauth_user",
-			"label": "OAuth User",
-			"fieldtype": "Link",
-			"options": "User",
-			"read_only": 1,
-			"insert_after": "erp_connected_app",
-		},
-		{
-			"fieldname": "erp_credentials_col",
-			"fieldtype": "Column Break",
-			"insert_after": "erp_oauth_user",
-		},
-		{
-			"fieldname": "erp_api_key",
-			"label": "API Key",
-			"fieldtype": "Password",
-			"length": 500,
-			"insert_after": "erp_credentials_col",
-			"description": "On save, Nudg signs in with this key and checks that WA Account, WA Profile, and WA Message exist on the site.",
-		},
-		{
-			"fieldname": "erp_api_secret",
-			"label": "API Secret",
-			"fieldtype": "Password",
-			"length": 500,
-			"insert_after": "erp_api_key",
-			"description": "A message lists each check. Fix anything that failed, then save again. Site status becomes Connected or Error.",
-		},
-		{
-			"fieldname": "erp_inbound_secret",
-			"label": "Inbound Secret",
-			"fieldtype": "Password",
-			"read_only": 1,
-			"insert_after": "erp_api_secret",
-			"description": "Nudge generates this and installs it as the ERPNext webhook secret.",
-		},
-		{
-			"fieldname": "erp_last_error",
-			"label": "Last Error",
-			"fieldtype": "Small Text",
-			"read_only": 1,
-			"insert_after": "erp_inbound_secret",
+			"options": "Nudg Company",
+			"insert_after": "account_name",
+			"in_standard_filter": 1,
 		},
 	]
 
@@ -331,6 +268,7 @@ def setup_standard_custom_fields():
 		]
 
 	if frappe.db.exists("DocType", "WA Account"):
+		_drop_custom_fields("WA Account", STALE_ACCOUNT_SITE_FIELDS)
 		custom_fields["WA Account"] = [
 			{
 				"fieldname": "is_default",

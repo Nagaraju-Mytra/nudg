@@ -7,6 +7,7 @@ import EmptyState from '@/components/EmptyState.vue'
 import ErrorState from '@/components/ErrorState.vue'
 import LoadingState from '@/components/LoadingState.vue'
 import { isManager, useDesk } from '@/stores/desk'
+import { capabilities, channelsCount } from '@/stores/channels'
 import { formatRemaining, formatTime, initials, previewText } from '@/utils/format'
 import { errorText } from '@/utils/errors'
 import { useIntegrationStatus } from '@/utils/integration'
@@ -118,7 +119,11 @@ const recentLogs = computed(() => logs.value.slice(0, 4))
       <!-- Status / actions only — AppShell owns the page title -->
       <header class="flex flex-col gap-3 border-b border-outline-gray-2 pb-5 sm:flex-row sm:items-center sm:justify-between">
         <p class="text-sm text-ink-gray-6">
-          Real-time conversation SLAs, 24-hour service windows, and WhatsApp Business infrastructure.
+          {{
+            capabilities.whatsapp || !live
+              ? 'Real-time conversation SLAs, 24-hour service windows, and WhatsApp Business infrastructure.'
+              : 'Real-time customer conversations, team SLAs, and Website Live Chat.'
+          }}
         </p>
 
         <div class="flex flex-wrap items-center gap-2.5">
@@ -151,11 +156,13 @@ const recentLogs = computed(() => logs.value.slice(0, 4))
               {{
                 error
                   ? 'Connection Issue'
-                  : status?.whatsapp_installed
+                  : capabilities.whatsapp && status?.whatsapp_installed
                     ? 'Cloud API Active'
-                    : !live
-                      ? 'Demo Preview Mode'
-                      : 'Setup Required'
+                    : capabilities.web_widget
+                      ? 'Web Widget Active'
+                      : !live
+                        ? 'Demo Preview Mode'
+                        : 'Channel Active'
               }}
             </span>
           </div>
@@ -528,6 +535,10 @@ const recentLogs = computed(() => logs.value.slice(0, 4))
 
             <dl class="mt-1 flex-1 divide-y divide-outline-gray-1 text-xs">
               <div class="flex items-center justify-between py-2.5">
+                <dt class="text-ink-gray-5">Active Channels</dt>
+                <dd class="font-medium text-ink-gray-8">{{ live ? channelsCount : accountCount(activeAccountsCount) }}</dd>
+              </div>
+              <div v-if="capabilities.whatsapp || !live" class="flex items-center justify-between py-2.5">
                 <dt class="text-ink-gray-5">WhatsApp App</dt>
                 <dd class="font-medium" :class="status?.whatsapp_installed || !live ? 'text-emerald-700' : 'text-amber-700'">
                   {{ status ? (status.whatsapp_installed ? 'Installed' : 'Not installed') : (!live ? 'Simulated' : 'Checking…') }}

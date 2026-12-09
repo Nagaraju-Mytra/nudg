@@ -73,11 +73,18 @@ def get_workspace_channels() -> dict[str, Any]:
 				"unread_count": unread_by_inbox.get(row["name"], 0),
 			})
 
+	has_external_site = False
+	if frappe.db.exists("DocType", "Nudg External Site"):
+		sites = frappe.get_list("Nudg External Site", fields=["name", "site_name", "status"], limit_page_length=20)
+		has_external_site = bool(sites)
+
 	return {
 		"channels": channels,
+		"channels_count": len(channels) + (1 if has_external_site else 0),
 		"capabilities": {
 			"whatsapp": has_whatsapp,
 			"web_widget": has_web_widget,
+			"external_site": has_external_site,
 			"templates": has_whatsapp,
 			"catalogs": has_whatsapp,
 			"campaigns": has_whatsapp,

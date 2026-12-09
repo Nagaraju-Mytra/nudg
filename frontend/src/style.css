@@ -78,6 +78,16 @@ pre,
    Desk chrome uses Espresso ink/surface/outline tokens via frappe-ui.
    These --wa-* vars are for WhatsApp-mimic surfaces only (inbox chrome, phone preview). */
 :root {
+  /* Nudg Brand Design Tokens */
+  --nudg-brand: #16a34a;
+  --nudg-brand-soft: #ecfdf5;
+  --nudg-brand-accent: #34d399;
+  --nudg-dark: #0f172a;
+  --nudg-dark-ink: #f8fafc;
+  --nudg-dark-muted: #cbd5e1;
+  --nudg-dark-subtle: #94a3b8;
+
+  /* WhatsApp & Mytra Brand Accent Tokens + Surface Elevation */
   --wa-teal-deep: #075E54;
   --wa-teal-mid: #128C7E;
   --wa-green-accent: #25D366;
@@ -92,6 +102,40 @@ pre,
   --surface-gray-9: #1f2937;
   --surface-gray-10: #111827;
   --ink-base: #ffffff;
+}
+
+.bg-nudg-dark { background-color: var(--nudg-dark); color: var(--nudg-dark-ink); }
+.bg-nudg-brand-soft { background-color: var(--nudg-brand-soft); }
+.bg-nudg-accent { background-color: var(--nudg-brand-accent); }
+.text-nudg-brand { color: var(--nudg-brand); }
+.text-nudg-accent { color: var(--nudg-brand-accent); }
+.text-nudg-dark-muted { color: var(--nudg-dark-muted); }
+.text-nudg-dark-subtle { color: var(--nudg-dark-subtle); }
+
+@keyframes nudgFadeUp {
+  from { opacity: 0; transform: translateY(10px); }
+  to { opacity: 1; transform: translateY(0); }
+}
+
+.nudg-fade-up {
+  animation: nudgFadeUp 0.42s cubic-bezier(0.16, 1, 0.3, 1) both;
+}
+
+.bg-nudg-hero {
+  background-color: #ffffff;
+  background-image:
+    radial-gradient(ellipse 65% 45% at 50% -8%, rgba(22, 163, 74, 0.08), transparent 70%),
+    radial-gradient(#e5e7eb 1px, transparent 1px);
+  background-size: 100% 100%, 24px 24px;
+}
+
+.bg-nudg-dark-hero {
+  background-color: var(--nudg-dark);
+  color: var(--nudg-dark-ink);
+  background-image:
+    radial-gradient(circle at 85% 15%, rgba(22, 163, 74, 0.18), transparent 50%),
+    radial-gradient(rgba(148, 163, 184, 0.14) 1px, transparent 1px);
+  background-size: 100% 100%, 24px 24px;
 }
 
 .text-wa-teal { color: var(--wa-teal-deep); }

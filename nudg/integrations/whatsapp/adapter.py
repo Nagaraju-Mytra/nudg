@@ -346,12 +346,15 @@ def _can_read(doctype: str) -> bool:
 
 
 def _default_account() -> str | None:
-	if not _can_read("WA Settings"):
-		return None
-	value = frappe.db.get_single_value("WA Settings", "default_account")
-	if not value:
-		return None
-	return str(value)
+	if _can_read("WA Settings") and frappe.get_meta("WA Settings").has_field("default_account"):
+		value = frappe.db.get_single_value("WA Settings", "default_account")
+		if value:
+			return str(value)
+	if _can_read("WA Account") and frappe.db.has_column("WA Account", "is_default"):
+		value = frappe.db.get_value("WA Account", {"is_default": 1}, "name")
+		if value:
+			return str(value)
+	return None
 
 
 def _active_account_count() -> int | None:

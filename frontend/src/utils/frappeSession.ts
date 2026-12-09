@@ -6,6 +6,21 @@ export function sessionUser(): string {
   return typeof window !== 'undefined' && window.user ? window.user : ''
 }
 
+export function sessionFullName(): string {
+  if (typeof window !== 'undefined' && typeof window.user_fullname === 'string' && window.user_fullname.trim()) {
+    return window.user_fullname.trim()
+  }
+  const user = sessionUser()
+  return user ? userLabel(user) : ''
+}
+
+export function sessionUserImage(): string {
+  if (typeof window !== 'undefined' && typeof window.user_image === 'string') {
+    return window.user_image
+  }
+  return ''
+}
+
 export function sessionRoles(): string[] {
   const bootRoles = window.frappe?.boot?.user?.roles
   if (Array.isArray(bootRoles) && bootRoles.length) {

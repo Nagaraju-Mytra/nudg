@@ -35,6 +35,8 @@ add_to_apps_screen = [
 	}
 ]
 
+home_page = "index"
+
 website_route_rules = [
 	{"from_route": "/nudg/<path:app_path>", "to_route": "nudg"},
 	{"from_route": "/nudg", "to_route": "nudg"},
@@ -71,6 +73,8 @@ permission_query_conditions = {
 	"WA Chatbot Session": "nudg.security.get_tenant_session_query",
 	"WA Agent Transfer": "nudg.security.get_tenant_transfer_query",
 	"Nudg Inbox": "nudg.security.get_tenant_inbox_query",
+	"Nudg Company": "nudg.security.get_tenant_company_query",
+	"Nudg External Site": "nudg.security.get_tenant_external_site_query",
 	"Nudg Conversation": "nudg.security.get_tenant_nudg_conversation_query",
 	"Nudg Message": "nudg.security.get_tenant_nudg_message_query",
 }
@@ -91,6 +95,8 @@ has_permission = {
 	"WA Chatbot Session": "nudg.security.has_tenant_permission",
 	"WA Agent Transfer": "nudg.security.has_tenant_permission",
 	"Nudg Inbox": "nudg.security.has_nudg_inbox_permission",
+	"Nudg Company": "nudg.security.has_company_permission",
+	"Nudg External Site": "nudg.security.has_external_site_permission",
 	"Nudg Conversation": "nudg.security.has_nudg_inbox_permission",
 	"Nudg Message": "nudg.security.has_nudg_inbox_permission",
 }
@@ -115,9 +121,9 @@ doc_events = {
 		],
 	},
 	"WA Account": {
+		"before_insert": "nudg.security.bind_company_on_create",
 		"validate": [
 			"nudg.integrations.embedded_signup.lock_embedded_signup_account",
-			"nudg.integrations.erpnext.service.validate_account_site",
 		],
 		"before_rename": "nudg.integrations.embedded_signup.block_embedded_signup_rename",
 		"after_insert": [
@@ -139,8 +145,16 @@ doc_events = {
 		"before_insert": "nudg.invitations.prepare_nudg_invitation",
 	},
 	"Nudg Inbox": {
+		"before_insert": "nudg.security.bind_company_on_create",
 		"on_update": "nudg.security.on_nudg_inbox_change",
 		"on_trash": "nudg.security.on_nudg_inbox_change",
+	},
+	"Nudg External Site": {
+		"before_insert": "nudg.security.bind_company_on_create",
+	},
+	"Nudg Company": {
+		"on_update": "nudg.security.on_nudg_company_change",
+		"on_trash": "nudg.security.on_nudg_company_change",
 	},
 	"WA Profile": {
 		"on_update": "nudg.services.assignments.on_conversation_update",

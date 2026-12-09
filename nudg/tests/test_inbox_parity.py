@@ -82,9 +82,9 @@ class TestInboxAndPresenceParity(unittest.TestCase):
 			self.assertNotIn(removed, profile_fields)
 
 		site_fields = {field["fieldname"]: field for field in account_site_fields()}
-		self.assertEqual(site_fields["connected_site_tab"]["fieldtype"], "Tab Break")
-		self.assertIn("erp_site_url", site_fields)
-		self.assertIn("erp_inbound_secret", site_fields)
+		self.assertIn("nudg_company", site_fields)
+		self.assertEqual(site_fields["nudg_company"]["options"], "Nudg Company")
+		self.assertNotIn("erp_site_url", site_fields)
 
 	# -------------------------------------------------------------------------
 	# 2. Conversation Tags Tests

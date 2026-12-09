@@ -6,6 +6,7 @@
  "engine": "InnoDB",
  "field_order": [
   "site_name",
+  "nudg_company",
   "site_url",
   "status",
   "column_break_auth",
@@ -24,6 +25,13 @@
    "label": "Site Name",
    "reqd": 1,
    "unique": 1
+  },
+  {
+   "fieldname": "nudg_company",
+   "fieldtype": "Link",
+   "in_standard_filter": 1,
+   "label": "Company",
+   "options": "Nudg Company"
   },
   {
    "fieldname": "site_url",

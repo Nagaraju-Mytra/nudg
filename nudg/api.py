@@ -940,9 +940,11 @@ def _ready() -> bool:
 
 
 def _default_account() -> str | None:
-	if not frappe.db.exists("DocType", "WA Settings"):
-		return None
-	return frappe.db.get_single_value("WA Settings", "default_account")
+	if frappe.db.exists("DocType", "WA Settings") and frappe.get_meta("WA Settings").has_field("default_account"):
+		return frappe.db.get_single_value("WA Settings", "default_account")
+	if frappe.db.exists("DocType", "WA Account") and frappe.db.has_column("WA Account", "is_default"):
+		return frappe.db.get_value("WA Account", {"is_default": 1}, "name")
+	return None
 
 
 def _accounts(default_account: str | None) -> list:
@@ -1376,3 +1378,55 @@ def _decorate_message(row):
 		if item.get("name") == row.get("name"):
 			return item
 	return row
+
+
+@frappe.whitelist()
+def get_company_setup_options() -> dict:
+	"""Return Country and Currency options for the Nudg company setup wizard."""
+	if frappe.session.user == "Guest":
+		frappe.throw(_("Log in to access workspace setup."), frappe.PermissionError)
+	countries = frappe.get_all("Country", fields=["name"], order_by="name asc", limit_page_length=300)
+	currencies = frappe.get_all("Currency", filters={"enabled": 1}, fields=["name"], order_by="name asc", limit_page_length=200)
+	return {
+		"countries": [row.name for row in countries],
+		"currencies": [row.name for row in currencies],
+	}
+
+
+@frappe.whitelist(methods=["POST"])
+def create_company(
+	company_name: str,
+	country: str | None = None,
+	currency: str | None = None,
+	timezone: str | None = None,
+	industry: str | None = None,
+) -> dict:
+	"""Create a Nudg Company for the logged-in user and grant User Permission."""
+	user = frappe.session.user
+	if not user or user == "Guest":
+		frappe.throw(_("Log in to create a company."), frappe.PermissionError)
+
+	company_name = (company_name or "").strip()
+	if not company_name:
+		frappe.throw(_("Company Name is required."))
+	if frappe.db.exists("Nudg Company", company_name):
+		frappe.throw(_("A company named {0} already exists.").format(company_name))
+
+	doc = frappe.get_doc(
+		{
+			"doctype": "Nudg Company",
+			"company_name": company_name,
+			"country": (country or "").strip() or None,
+			"currency": (currency or "").strip() or None,
+			"timezone": (timezone or "").strip() or None,
+			"industry": (industry or "").strip() or None,
+			"owner_user": user,
+			"status": "Active",
+		}
+	)
+	doc.insert(ignore_permissions=True)
+
+	from nudg.security import ensure_company_user_permission
+
+	ensure_company_user_permission(doc.name, user)
+	return {"ok": True, "company": doc.name}

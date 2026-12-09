@@ -1,11 +1,13 @@
 import { createRouter, createWebHistory } from 'vue-router'
 import { isManager } from '@/stores/desk'
+import { capabilities, workspaceLocked } from '@/stores/channels'
 import { canOpenContacts } from '@/utils/directoryAccess'
 import AnalyticsView from '@/pages/Analytics.vue'
 import AutomationView from '@/pages/Automation.vue'
 import CatalogsView from '@/pages/Catalogs.vue'
 import ExternalSitesView from '@/pages/ExternalSites.vue'
 import ContactsView from '@/pages/Contacts.vue'
+import GetStartedView from '@/pages/GetStarted.vue'
 import InboxView from '@/pages/Inbox.vue'
 import IntegrationsView from '@/pages/Integrations.vue'
 import LogsView from '@/pages/Logs.vue'
@@ -41,6 +43,7 @@ declare module 'vue-router' {
     title?: string
     desk?: boolean
     manager?: boolean
+    whatsappOnly?: boolean
     parent?: { label: string; to: string }
   }
 }
@@ -49,12 +52,13 @@ export const router = createRouter({
   history: createWebHistory(import.meta.env.VITE_ROUTER_BASE || '/'),
   routes: [
     { path: '/', component: OverviewView, meta: { title: 'Overview' } },
+    { path: '/get-started', component: GetStartedView, meta: { title: 'Get Started', manager: true } },
     { path: '/conversations', component: InboxView, meta: { title: 'Conversations', desk: true } },
     { path: '/contacts', component: ContactsView, meta: { title: 'Contacts', desk: true } },
-    { path: '/marketing', component: MarketingView, meta: { title: 'Marketing', desk: true, manager: true } },
-    { path: '/catalogs', component: CatalogsView, meta: { title: 'Catalogs', desk: true, manager: true } },
-    { path: '/template-studio', component: TemplatesView, meta: { title: 'Template Studio', desk: true } },
-    { path: '/automation', component: AutomationView, meta: { title: 'Automation', desk: true, manager: true } },
+    { path: '/marketing', component: MarketingView, meta: { title: 'Marketing', desk: true, manager: true, whatsappOnly: true } },
+    { path: '/catalogs', component: CatalogsView, meta: { title: 'Catalogs', desk: true, manager: true, whatsappOnly: true } },
+    { path: '/template-studio', component: TemplatesView, meta: { title: 'Template Studio', desk: true, whatsappOnly: true } },
+    { path: '/automation', component: AutomationView, meta: { title: 'Automation', desk: true, manager: true, whatsappOnly: true } },
     { path: '/analytics', component: AnalyticsView, meta: { title: 'Analytics', desk: true } },
     { path: '/integrations', component: IntegrationsView, meta: { title: 'Integrations', desk: true, manager: true } },
     {
@@ -86,7 +90,14 @@ export const router = createRouter({
 })
 
 router.beforeEach((to) => {
+  if (workspaceLocked.value) {
+    if (to.path === '/get-started') return true
+    return { path: '/get-started' }
+  }
   if (to.path === '/contacts' && !canOpenContacts()) return { path: '/conversations' }
+  if (to.matched.some((record) => record.meta.whatsappOnly) && !capabilities.value.whatsapp) {
+    return { path: '/conversations' }
+  }
   if (!to.matched.some((record) => record.meta.manager)) return true
   if (isManager.value) return true
   return { path: '/conversations' }

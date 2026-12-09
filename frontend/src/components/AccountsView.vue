@@ -8,7 +8,7 @@ import ManualConnectDialog from '@/components/ManualConnectDialog.vue'
 import StatusBadge from '@/components/StatusBadge.vue'
 import { useDesk } from '@/stores/desk'
 import { accounts as sampleAccounts } from '@/mocks/sample'
-import { userFacingError } from '@/utils/errors'
+import { errorText } from '@/utils/errors'
 import type { Account } from '@/types'
 
 const desk = useDesk()
@@ -71,7 +71,7 @@ async function refreshStatus(account: Account) {
     toast.success('Status refreshed')
     await desk.load()
   } catch (err) {
-    toast.error(userFacingError(err, 'Could not refresh Meta status.'))
+    toast.error(errorText(err, 'Could not refresh Meta status.'))
   } finally {
     refreshing.value = null
   }

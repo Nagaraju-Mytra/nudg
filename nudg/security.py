@@ -95,9 +95,11 @@ def on_template_change(doc=None, method=None) -> None:
 
 
 def on_user_permission_change(doc=None, method=None) -> None:
-	if getattr(doc, "allow", None) != "WA Account":
-		return
-	clear_account_caches(getattr(doc, "user", None))
+	allow = getattr(doc, "allow", None)
+	if allow == "WA Account":
+		clear_account_caches(getattr(doc, "user", None))
+	elif allow == "Nudg Company":
+		clear_company_caches(getattr(doc, "user", None))
 
 
 def get_user_wa_accounts(user: str | None = None) -> list[str]:
@@ -201,6 +203,8 @@ def undo_autoselected_default(doc, method=None) -> None:
 	name = getattr(doc, "name", None)
 	if not name or not frappe.db.exists("DocType", "WA Settings"):
 		return
+	if not frappe.get_meta("WA Settings").has_field("default_account"):
+		return
 	if frappe.db.get_single_value("WA Settings", "default_account") != name:
 		return
 	frappe.db.set_single_value("WA Settings", "default_account", "")
@@ -299,7 +303,7 @@ def get_default_account(user: str | None = None) -> str | None:
 	if marked:
 		return marked
 
-	if frappe.db.exists("DocType", "WA Settings"):
+	if frappe.db.exists("DocType", "WA Settings") and frappe.get_meta("WA Settings").has_field("default_account"):
 		default_acc = frappe.db.get_single_value("WA Settings", "default_account")
 		if default_acc and default_acc in user_accounts:
 			return default_acc
@@ -625,3 +629,150 @@ def has_nudg_inbox_permission(doc: Any, ptype: str = "read", user: str | None = 
 		return doc.name in inboxes
 	inbox = getattr(doc, "inbox", None)
 	return bool(inbox and inbox in inboxes)
+
+
+# -----------------------------------------------------------------------------
+# Nudg Company (Root Tenant Source of Truth)
+# -----------------------------------------------------------------------------
+
+
+def clear_company_caches(user: str | None = None) -> None:
+	"""Drop company, account, and inbox caches."""
+	if user:
+		try:
+			frappe.cache().delete_value(f"nudg:companies:{user}")
+		except Exception:
+			pass
+		clear_account_caches(user)
+		cache_delete_prefix(f"nudg:inboxes:{user}")
+		return
+	cache_delete_prefix("nudg:companies")
+	clear_account_caches()
+	cache_delete_prefix("nudg:inboxes")
+
+
+def on_nudg_company_change(doc=None, method=None) -> None:
+	clear_company_caches()
+
+
+def get_user_companies(user: str | None = None) -> list[str]:
+	"""Return Nudg Company names the user is permitted to access."""
+	if not frappe.db or not frappe.db.exists("DocType", "Nudg Company"):
+		return []
+
+	user = user or getattr(getattr(frappe, "session", None), "user", None) or "Guest"
+	if user in ("Guest", None):
+		return []
+
+	cache_key = f"nudg:companies:{user}"
+	cached = cache_get(cache_key)
+	if isinstance(cached, list):
+		return list(cached)
+
+	roles = _get_roles(user)
+	if user == "Administrator" or "System Manager" in roles:
+		companies = frappe.get_all("Nudg Company", pluck="name") or []
+		cache_set(cache_key, companies, 120)
+		return list(companies)
+
+	permitted = frappe.get_all(
+		"User Permission",
+		filters={"user": user, "allow": "Nudg Company"},
+		pluck="for_value",
+	) or []
+	owned = frappe.get_all("Nudg Company", filters={"owner_user": user}, pluck="name") or []
+	names = sorted({name for name in [*permitted, *owned] if name and frappe.db.exists("Nudg Company", name)})
+	cache_set(cache_key, names, 120)
+	return names
+
+
+def default_user_company(user: str | None = None) -> str | None:
+	companies = get_user_companies(user)
+	return companies[0] if companies else None
+
+
+def ensure_company_user_permission(company: str, user: str | None = None) -> bool:
+	"""Grant standard User Permission on Nudg Company to user."""
+	user = user or getattr(getattr(frappe, "session", None), "user", None)
+	if not user or user in ("Guest", "Administrator"):
+		return False
+	if not company or not frappe.db.exists("Nudg Company", company):
+		return False
+
+	existing = frappe.db.exists(
+		"User Permission",
+		{"user": user, "allow": "Nudg Company", "for_value": company},
+	)
+	if existing:
+		clear_company_caches(user)
+		return False
+
+	perm = frappe.get_doc(
+		{
+			"doctype": "User Permission",
+			"user": user,
+			"allow": "Nudg Company",
+			"for_value": company,
+			"apply_to_all_doctypes": 1,
+		}
+	)
+	perm.insert(ignore_permissions=True)
+	clear_company_caches(user)
+	return True
+
+
+def bind_company_on_create(doc: Any, method=None) -> None:
+	"""Attach the user's Nudg Company to new WA Accounts, Inboxes, and External Sites."""
+	if not getattr(doc, "meta", None) or not doc.meta.has_field("nudg_company"):
+		return
+	if doc.get("nudg_company"):
+		return
+	company = default_user_company(getattr(frappe.session, "user", None))
+	if company:
+		doc.nudg_company = company
+
+
+def get_tenant_company_query(user: str | None = None) -> str:
+	user = user or getattr(getattr(frappe, "session", None), "user", None) or "Guest"
+	if user == "Administrator" or "System Manager" in _get_roles(user):
+		return ""
+	companies = get_user_companies(user)
+	if not companies:
+		return "1=0"
+	escaped = ", ".join(frappe.db.escape(name) for name in companies)
+	return f"`tabNudg Company`.name IN ({escaped})"
+
+
+def has_company_permission(doc: Any, ptype: str = "read", user: str | None = None) -> bool:
+	user = user or getattr(getattr(frappe, "session", None), "user", None) or "Guest"
+	if user == "Administrator" or "System Manager" in _get_roles(user):
+		return True
+	if getattr(doc, "is_new", lambda: False)():
+		return ptype in ("read", "write", "create")
+	return getattr(doc, "name", None) in get_user_companies(user)
+
+
+def get_tenant_external_site_query(user: str | None = None) -> str:
+	user = user or getattr(getattr(frappe, "session", None), "user", None) or "Guest"
+	if user == "Administrator" or "System Manager" in _get_roles(user):
+		return ""
+	companies = get_user_companies(user)
+	if not companies:
+		return f"`tabNudg External Site`.owner = {frappe.db.escape(user)}"
+	escaped = ", ".join(frappe.db.escape(name) for name in companies)
+	return (
+		f"(`tabNudg External Site`.nudg_company IN ({escaped}) "
+		f"OR (`tabNudg External Site`.nudg_company IS NULL AND `tabNudg External Site`.owner = {frappe.db.escape(user)}))"
+	)
+
+
+def has_external_site_permission(doc: Any, ptype: str = "read", user: str | None = None) -> bool:
+	user = user or getattr(getattr(frappe, "session", None), "user", None) or "Guest"
+	if user == "Administrator" or "System Manager" in _get_roles(user):
+		return True
+	if getattr(doc, "is_new", lambda: False)():
+		return "WhatsApp Manager" in _get_roles(user)
+	company = getattr(doc, "nudg_company", None)
+	if company:
+		return company in get_user_companies(user)
+	return getattr(doc, "owner", None) == user

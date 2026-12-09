@@ -445,3 +445,67 @@ class TestEmbeddedSignupLock(unittest.TestCase):
 		):
 			with self.assertRaises(frappe.ValidationError):
 				embedded_signup.block_embedded_signup_rename(doc, "before_rename", "15551212", "Support")
+
+
+class TestMetaDiagnostics(unittest.TestCase):
+	def test_paid_message_error_gives_actionable_billing_guidance(self):
+		exc = embedded_signup.EmbeddedSignupError(
+			"generic",
+			"(#10) User cannot access paid message account",
+			code=10,
+		)
+		issue = embedded_signup.classify_meta_issue("phone_registration", exc)
+		self.assertEqual(issue["code"], 10)
+		self.assertIn("Paid message", issue["title"])
+		self.assertIn("Billing & Payments", issue["action"])
+
+	@patch("nudg.integrations.embedded_signup._graph")
+	def test_diagnose_connection_flags_missing_app_and_override(self, graph):
+		graph.side_effect = [
+			{"status": "CONNECTED", "quality_rating": "GREEN"},
+			{
+				"data": [
+					{
+						"whatsapp_business_api_data": {"id": "999", "name": "OtherApp"},
+						"override_callback_uri": "https://other.example/webhook",
+					}
+				]
+			},
+		]
+		mock_db = MagicMock()
+		mock_db.exists.return_value = True
+		mock_db.get_single_value.return_value = "verify-tok"
+		with patch.object(embedded_signup.frappe, "db", mock_db):
+			diag = embedded_signup.diagnose_connection(
+				waba_id="12345",
+				phone_number_id="67890",
+				token="EAABtest",
+				app_id="752752485429112",
+				version="v26.0",
+			)
+		self.assertFalse(diag["ready"])
+		self.assertFalse(diag["checks"]["app_subscribed"])
+		steps = {item["step"] for item in diag["issues"]}
+		self.assertIn("webhook_subscription", steps)
+		self.assertIn("other_app_subscribed", steps)
+
+	@patch("nudg.integrations.embedded_signup._graph")
+	def test_diagnose_connection_ready_when_subscribed_and_connected(self, graph):
+		graph.side_effect = [
+			{"status": "CONNECTED", "quality_rating": "GREEN"},
+			{"data": [{"whatsapp_business_api_data": {"id": "752752485429112", "name": "Nudg"}}]},
+		]
+		mock_db = MagicMock()
+		mock_db.exists.return_value = True
+		mock_db.get_single_value.return_value = "verify-tok"
+		with patch.object(embedded_signup.frappe, "db", mock_db):
+			diag = embedded_signup.diagnose_connection(
+				waba_id="12345",
+				phone_number_id="67890",
+				token="EAABtest",
+				app_id="752752485429112",
+				version="v26.0",
+			)
+		self.assertTrue(diag["ready"])
+		self.assertEqual(diag["health"], "ready")
+		self.assertEqual(diag["issues"], [])

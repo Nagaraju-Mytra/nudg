@@ -31,12 +31,42 @@ declare global {
   }
 }
 
+type MetaIssue = {
+  step: string
+  severity: 'error' | 'warning'
+  code?: number | null
+  title: string
+  detail: string
+  action: string
+}
+
+type MetaChecks = {
+  app_subscribed?: boolean | null
+  phone_status?: string
+  quality_rating?: string
+  code_verification_status?: string
+  override_callback_uri?: string
+  other_subscribed_apps?: string[]
+  webhook_verify_configured?: boolean
+}
+
+type SignupDiagnostics = {
+  account?: string
+  account_name?: string
+  ready: boolean
+  health: 'ready' | 'warning' | 'error'
+  issues: MetaIssue[]
+  checks: MetaChecks
+}
+
 const config = ref<SignupConfig | null>(null)
 const status = ref('')
 const error = ref('')
 const pin = ref('')
 const busy = ref(false)
 const keepBusinessApp = ref(false)
+const checking = ref(false)
+const diagnostics = ref<SignupDiagnostics | null>(null)
 
 let sessionInfo: SessionInfo = { waba_id: '', phone_number_id: '', messaging_account_id: '' }
 let sessionEvent = ''
@@ -135,6 +165,7 @@ async function launchSignup() {
   error.value = ''
   pin.value = ''
   status.value = ''
+  diagnostics.value = null
   pendingCode = ''
   finishing = false
   sessionEvent = ''
@@ -192,22 +223,40 @@ async function finishSignup() {
       phone_number_id: sessionInfo.phone_number_id || undefined,
       messaging_account_id: sessionInfo.messaging_account_id || undefined,
       business_app: sessionEvent === 'FINISH_WHATSAPP_BUSINESS_APP_ONBOARDING' || keepBusinessApp.value ? 1 : 0,
-    })) as { account_name?: string; pin?: string; warnings?: string[]; coexistence?: boolean }
+    })) as {
+      account?: string
+      account_name?: string
+      pin?: string
+      warnings?: string[]
+      coexistence?: boolean
+      ready?: boolean
+      health?: 'ready' | 'warning' | 'error'
+      issues?: MetaIssue[]
+      checks?: MetaChecks
+    }
     pin.value = result.coexistence ? '' : result.pin || ''
-    const warning = (result.warnings || [])
-      .map((item) => errorText(item, 'WhatsApp could not finish setup. Try connecting again.'))
-      .find(Boolean)
-    if (warning) {
-      status.value = ''
-      error.value = warning
-      toast.error(warning)
-    } else {
+    const issues = result.issues || []
+    const diag: SignupDiagnostics = {
+      account: result.account,
+      account_name: result.account_name,
+      ready: Boolean(result.ready),
+      health: result.health || (issues.length ? 'error' : 'ready'),
+      issues,
+      checks: result.checks || {},
+    }
+    diagnostics.value = diag
+
+    if (diag.ready && issues.length === 0) {
       status.value = result.coexistence
         ? `Connected ${result.account_name}. Chats from the WhatsApp Business app are copying in. This can take a few minutes.`
         : `Connected ${result.account_name}.`
       toast.success(status.value)
+      emit('connected')
+    } else {
+      status.value = ''
+      const firstTitle = issues[0]?.title || errorText((result.warnings || [])[0], 'Action required in Meta before messages will work.')
+      toast.warning(firstTitle)
     }
-    emit('connected')
   } catch (err) {
     error.value = errorText(err, 'Could not finish connecting WhatsApp.')
     toast.error(error.value)
@@ -215,6 +264,31 @@ async function finishSignup() {
     pendingCode = ''
     finishing = false
     busy.value = false
+  }
+}
+
+async function recheckConnection() {
+  const account = diagnostics.value?.account
+  if (!account || checking.value) return
+  checking.value = true
+  try {
+    const needsSub = diagnostics.value?.checks?.app_subscribed === false
+    const res = (await call('nudg.desk_api.check_whatsapp_connection', {
+      account,
+      retry_subscribe: needsSub ? 1 : 0,
+    })) as SignupDiagnostics
+    diagnostics.value = res
+    if (res.ready && res.issues.length === 0) {
+      status.value = `Connected ${res.account_name || account}. All live Meta checks passed.`
+      toast.success(status.value)
+      emit('connected')
+    } else {
+      toast.warning(res.issues[0]?.title || 'Meta still reports setup issues.')
+    }
+  } catch (err) {
+    toast.error(errorText(err, 'Could not check live Meta status.'))
+  } finally {
+    checking.value = false
   }
 }
 
@@ -274,5 +348,79 @@ function loadFacebookSdk(app: string, version: string) {
       :title="error"
       :primary-action="{ label: 'Try again', onClick: () => launchSignup() }"
     />
+    <div
+      v-if="diagnostics && (!diagnostics.ready || diagnostics.issues.length)"
+      class="mx-auto mt-4 max-w-lg space-y-3 rounded-lg border border-outline-amber-2 bg-surface-amber-1 p-4 text-left"
+    >
+      <div class="flex items-start justify-between gap-2">
+        <div>
+          <p class="text-sm font-semibold text-ink-gray-9">
+            {{ diagnostics.account_name || diagnostics.account }} saved, but Meta setup needs attention
+          </p>
+          <p class="mt-0.5 text-xs text-ink-gray-7">
+            Messages may not send or arrive until these live Meta checks are resolved:
+          </p>
+        </div>
+      </div>
+
+      <div class="flex flex-wrap gap-2 text-xs">
+        <span
+          class="rounded-full px-2 py-0.5 font-medium"
+          :class="diagnostics.checks.app_subscribed ? 'bg-surface-green-2 text-ink-green-7' : 'bg-surface-red-2 text-ink-red-7'"
+        >
+          Webhook: {{ diagnostics.checks.app_subscribed ? 'Subscribed' : 'Not subscribed' }}
+        </span>
+        <span
+          v-if="diagnostics.checks.phone_status"
+          class="rounded-full px-2 py-0.5 font-medium"
+          :class="diagnostics.checks.phone_status === 'CONNECTED' ? 'bg-surface-green-2 text-ink-green-7' : 'bg-surface-red-2 text-ink-red-7'"
+        >
+          Phone: {{ diagnostics.checks.phone_status }}
+        </span>
+      </div>
+
+      <div class="space-y-2">
+        <div
+          v-for="(issue, idx) in diagnostics.issues"
+          :key="idx"
+          class="rounded-md border bg-surface-white p-3"
+          :class="issue.severity === 'error' ? 'border-outline-red-2' : 'border-outline-amber-2'"
+        >
+          <div class="flex items-center justify-between gap-2">
+            <p class="text-xs font-semibold text-ink-gray-9">{{ issue.title }}</p>
+            <span v-if="issue.code" class="rounded bg-surface-gray-2 px-1.5 py-0.5 text-[11px] font-mono text-ink-gray-7">
+              Meta #{{ issue.code }}
+            </span>
+          </div>
+          <p v-if="issue.detail" class="mt-1 text-xs text-ink-gray-7">{{ issue.detail }}</p>
+          <p class="mt-1.5 text-xs font-medium text-ink-gray-8">How to fix: {{ issue.action }}</p>
+        </div>
+      </div>
+
+      <div class="flex flex-wrap items-center justify-end gap-2 pt-1">
+        <Button
+          variant="subtle"
+          size="sm"
+          label="Continue anyway"
+          @click="emit('connected')"
+        />
+        <Button
+          variant="outline"
+          size="sm"
+          label="Reconnect with Facebook"
+          @click="launchSignup"
+        />
+        <Button
+          v-if="diagnostics.account"
+          variant="solid"
+          theme="blue"
+          size="sm"
+          :loading="checking"
+          loading-text="Checking…"
+          label="Re-check Meta Status"
+          @click="recheckConnection"
+        />
+      </div>
+    </div>
   </div>
 </template>

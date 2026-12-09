@@ -6,6 +6,7 @@
  "engine": "InnoDB",
  "field_order": [
   "inbox_name",
+  "nudg_company",
   "status",
   "website_token",
   "hmac_secret",
@@ -32,6 +33,13 @@
    "in_list_view": 1,
    "label": "Inbox Name",
    "reqd": 1
+  },
+  {
+   "fieldname": "nudg_company",
+   "fieldtype": "Link",
+   "in_standard_filter": 1,
+   "label": "Company",
+   "options": "Nudg Company"
   },
   {
    "default": "Active",

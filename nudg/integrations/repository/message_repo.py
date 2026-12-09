@@ -57,12 +57,16 @@ class DeskMessageRepository:
 		if channel_name and frappe.db.exists("WA Account", channel_name):
 			return channel_name
 
-		if frappe.db.exists("DocType", "WA Settings"):
+		if frappe.db.exists("DocType", "WA Settings") and frappe.get_meta("WA Settings").has_field("default_account"):
 			default_acc = frappe.db.get_single_value("WA Settings", "default_account")
 			if default_acc and frappe.db.exists("WA Account", default_acc):
 				return default_acc
 
 		if frappe.db.exists("DocType", "WA Account"):
+			if frappe.db.has_column("WA Account", "is_default"):
+				default_acc = frappe.db.get_value("WA Account", {"is_default": 1}, "name")
+				if default_acc:
+					return default_acc
 			first_acc = frappe.db.get_value("WA Account", {}, "name")
 			if first_acc:
 				return first_acc
