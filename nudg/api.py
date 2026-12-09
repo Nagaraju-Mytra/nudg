@@ -960,12 +960,21 @@ def _accounts(default_account: str | None) -> list:
 	else:
 		assigned = set(get_assigned_wa_accounts(user))
 		fields = list(ACCOUNT_FIELDS)
-		if frappe.db.has_column("WA Account", "is_default"):
-			fields.append("is_default")
-		if frappe.db.has_column("WA Account", "embedded_signup"):
-			fields.append("embedded_signup")
-		if frappe.db.has_column("WA Account", "disabled"):
-			fields.append("disabled")
+		for field in (
+			"is_default",
+			"embedded_signup",
+			"disabled",
+			"coexistence",
+			"platform_type",
+			"messaging_account_id",
+			"meta_phone_status",
+			"code_verification_status",
+			"payment_ok",
+			"payment_checked_on",
+			"display_phone_number",
+		):
+			if frappe.db.has_column("WA Account", field):
+				fields.append(field)
 		rows = frappe.get_all(
 			"WA Account",
 			filters={"name": ["in", user_accounts]},
@@ -980,6 +989,12 @@ def _accounts(default_account: str | None) -> list:
 			row["auto_read_receipts"] = bool(row.auto_read_receipts)
 			if row.get("disabled"):
 				row["status"] = "Inactive"
+			if "coexistence" in row:
+				row["coexistence"] = bool(row.get("coexistence"))
+			if "payment_ok" in row:
+				row["payment_ok"] = (
+					bool(row.get("payment_ok")) if row.get("payment_checked_on") else None
+				)
 		cache_set(cache_key, [dict(row) for row in rows], 120)
 		rows = [dict(row) for row in rows]
 	for row in rows:
@@ -987,6 +1002,12 @@ def _accounts(default_account: str | None) -> list:
 			row["is_default"] = bool(row.get("is_default"))
 		else:
 			row["is_default"] = row.get("name") == default_account
+		if "coexistence" in row:
+			row["coexistence"] = bool(row.get("coexistence"))
+		if "payment_ok" in row:
+			row["payment_ok"] = (
+				bool(row.get("payment_ok")) if row.get("payment_checked_on") else None
+			)
 	return rows
 
 

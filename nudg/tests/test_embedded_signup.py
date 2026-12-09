@@ -30,6 +30,27 @@ class TestEmbeddedSignup(unittest.TestCase):
 		self.assertNotIn("graph", message.lower())
 		self.assertIn("permissions", message.lower())
 
+	def test_user_message_for_paid_message_account(self):
+		raw = (
+			"(#10) Viewer cannot access Paid Message Account 535953692935343 "
+			"on POST .../messages"
+		)
+		message = embedded_signup.user_message(raw)
+		self.assertIn("payment", message.lower())
+		self.assertNotIn("535953692935343", message)
+
+	def test_user_message_for_payment_method_text(self):
+		message = embedded_signup.user_message("Add a valid payment method to your account")
+		self.assertEqual(message, embedded_signup.payment_user_message())
+
+	def test_display_meta_phone_status_mapping(self):
+		self.assertEqual(embedded_signup.display_meta_phone_status("CONNECTED"), "CONNECTED")
+		self.assertEqual(embedded_signup.display_meta_phone_status("PENDING"), "DISCONNECTED")
+		self.assertEqual(
+			embedded_signup.display_meta_phone_status("CONNECTED", "NOT_VERIFIED"),
+			"UNVERIFIED",
+		)
+
 	def test_redact_hides_query_access_token(self):
 		cleaned = embedded_signup.redact("failed access_token=EAABsupersecret")
 		self.assertNotIn("EAABsupersecret", cleaned)
@@ -89,6 +110,191 @@ class TestEmbeddedSignup(unittest.TestCase):
 	def test_complete_signup_rejects_a_missing_code(self, _throw):
 		with self.assertRaises(frappe.ValidationError):
 			embedded_signup.complete_signup("")
+
+	@patch("nudg.integrations.embedded_signup.requests.request")
+	def test_check_waba_payment_method_true_without_payment_error(self, request):
+		response = MagicMock(status_code=200)
+		response.json.return_value = {
+			"health_status": {
+				"can_send_message": "AVAILABLE",
+				"entities": [{"entity_type": "WABA", "can_send_message": "AVAILABLE", "errors": []}],
+			}
+		}
+		request.return_value = response
+		self.assertTrue(embedded_signup.check_waba_payment_method("100", "token", "v23.0"))
+
+	@patch("nudg.integrations.embedded_signup.requests.request")
+	def test_check_waba_payment_method_false_on_payment_error(self, request):
+		response = MagicMock(status_code=200)
+		response.json.return_value = {
+			"health_status": {
+				"entities": [
+					{
+						"entity_type": "WABA",
+						"errors": [
+							{
+								"error_description": "No valid payment method on file",
+								"possible_solution": "Add a valid payment method to your account",
+							}
+						],
+					}
+				]
+			}
+		}
+		request.return_value = response
+		self.assertFalse(embedded_signup.check_waba_payment_method("100", "token", "v23.0"))
+
+	@patch("nudg.integrations.embedded_signup.requests.request")
+	def test_check_waba_payment_method_true_without_waba_entity(self, request):
+		response = MagicMock(status_code=200)
+		response.json.return_value = {"health_status": {"entities": []}}
+		request.return_value = response
+		self.assertTrue(embedded_signup.check_waba_payment_method("100", "token", "v23.0"))
+
+	@patch("nudg.integrations.embedded_signup.register_phone")
+	@patch("nudg.integrations.embedded_signup.subscribe_app")
+	def test_finish_cloud_subscribes_messaging_account_id(self, subscribe, register):
+		subscribed, registered, warnings = embedded_signup._finish_cloud(
+			"555000111", "200", "token", "123456", "v23.0", skip_register=False
+		)
+		self.assertTrue(subscribed)
+		self.assertTrue(registered)
+		self.assertEqual(warnings, [])
+		subscribe.assert_called_once_with("555000111", "token", "v23.0")
+		register.assert_called_once()
+
+	@patch("nudg.integrations.embedded_signup._upsert_account", return_value="ACC-1")
+	@patch("nudg.integrations.embedded_signup.check_waba_payment_method", return_value=True)
+	@patch("nudg.integrations.embedded_signup._finish_cloud", return_value=(True, True, []))
+	@patch(
+		"nudg.integrations.embedded_signup._phone_mode",
+		return_value={
+			"is_on_biz_app": False,
+			"platform_type": "CLOUD_API",
+			"display_phone_number": "+1 555-0100",
+			"status": "CONNECTED",
+			"code_verification_status": "VERIFIED",
+		},
+	)
+	@patch("nudg.integrations.embedded_signup.exchange_code", return_value="EAABToken")
+	@patch(
+		"nudg.integrations.embedded_signup._require_settings",
+		return_value={
+			"app_id": "1",
+			"config_id": "2",
+			"app_secret": "secret",
+			"graph_api_version": "v23.0",
+		},
+	)
+	def test_complete_signup_prefers_messaging_account_id(
+		self, _settings, _exchange, _phone, finish, payment, upsert
+	):
+		with patch.object(embedded_signup.frappe.db, "get_value", return_value="+15550100"):
+			result = embedded_signup.complete_signup(
+				"code",
+				waba_id="100",
+				phone_number_id="200",
+				messaging_account_id="555000111",
+				business_app=0,
+			)
+		finish.assert_called_once()
+		self.assertEqual(finish.call_args.args[0], "555000111")
+		self.assertFalse(finish.call_args.kwargs.get("skip_register"))
+		payment.assert_called_once_with("555000111", "EAABToken", "v23.0")
+		upsert_kwargs = upsert.call_args.kwargs
+		self.assertEqual(upsert_kwargs["business_id"], "555000111")
+		self.assertEqual(upsert_kwargs["messaging_account_id"], "555000111")
+		self.assertEqual(upsert_kwargs["meta_phone_status"], "CONNECTED")
+		self.assertTrue(upsert_kwargs["payment_ok"])
+		self.assertFalse(result["coexistence"])
+		self.assertEqual(result["messaging_account_id"], "555000111")
+
+	@patch("nudg.integrations.coexistence.start_sync", return_value=[])
+	@patch("nudg.integrations.embedded_signup._upsert_account", return_value="ACC-1")
+	@patch("nudg.integrations.embedded_signup.check_waba_payment_method", return_value=False)
+	@patch("nudg.integrations.embedded_signup._finish_cloud", return_value=(True, True, []))
+	@patch(
+		"nudg.integrations.embedded_signup._phone_mode",
+		return_value={
+			"is_on_biz_app": True,
+			"platform_type": "CLOUD_API",
+			"display_phone_number": "+15550100",
+			"status": "CONNECTED",
+			"code_verification_status": "VERIFIED",
+		},
+	)
+	@patch("nudg.integrations.embedded_signup.exchange_code", return_value="EAABToken")
+	@patch(
+		"nudg.integrations.embedded_signup._require_settings",
+		return_value={
+			"app_id": "1",
+			"config_id": "2",
+			"app_secret": "secret",
+			"graph_api_version": "v23.0",
+		},
+	)
+	def test_complete_signup_cloud_default_still_skips_register_on_biz_app(
+		self, _settings, _exchange, _phone, finish, payment, upsert, _sync
+	):
+		with patch.object(embedded_signup.frappe.db, "get_value", return_value="+15550100"):
+			result = embedded_signup.complete_signup(
+				"code",
+				waba_id="100",
+				phone_number_id="200",
+				business_app=0,
+			)
+		self.assertTrue(finish.call_args.kwargs.get("skip_register"))
+		self.assertTrue(result["coexistence"])
+		self.assertIn("payment", " ".join(result["warnings"]).lower())
+
+	@patch("nudg.integrations.embedded_signup.check_waba_payment_method", return_value=True)
+	@patch(
+		"nudg.integrations.embedded_signup._phone_mode",
+		return_value={
+			"status": "CONNECTED",
+			"code_verification_status": "VERIFIED",
+			"display_phone_number": "+1 555-0100",
+			"platform_type": "CLOUD_API",
+		},
+	)
+	def test_refresh_account_meta_status_writes_fields(self, _phone, payment):
+		doc = MagicMock()
+		doc.name = "ACC-1"
+		doc.get_password.return_value = "EAABToken"
+		doc.get.side_effect = lambda field, default=None: {
+			"phone_id": "200",
+			"business_id": "100",
+			"messaging_account_id": "555000111",
+			"access_token": "",
+			"meta_phone_status": "",
+			"code_verification_status": "",
+			"payment_ok": 0,
+			"platform_type": "",
+			"display_phone_number": "",
+		}.get(field, default)
+		meta = MagicMock()
+		meta.get_field.return_value = True
+		settings = MagicMock()
+		settings.graph_api_version = "v23.0"
+		with (
+			patch.object(embedded_signup.frappe.db, "exists", return_value=True),
+			patch.object(embedded_signup.frappe.db, "has_column", return_value=True),
+			patch.object(embedded_signup.frappe, "get_doc", return_value=doc),
+			patch.object(embedded_signup.frappe, "get_meta", return_value=meta),
+			patch.object(embedded_signup.frappe, "get_single", return_value=settings),
+			patch.object(
+				embedded_signup,
+				"public_config",
+				return_value={"graph_api_version": "v23.0"},
+			),
+			patch.object(embedded_signup.frappe.db, "commit"),
+		):
+			result = embedded_signup.refresh_account_meta_status("ACC-1")
+		payment.assert_called_once_with("555000111", "EAABToken", "v23.0")
+		self.assertEqual(doc.meta_phone_status, "CONNECTED")
+		self.assertEqual(doc.payment_ok, 1)
+		self.assertEqual(result["display_status"], "CONNECTED")
+		doc.save.assert_called_once()
 
 	def test_current_app_secret_is_used(self):
 		doc = MagicMock()

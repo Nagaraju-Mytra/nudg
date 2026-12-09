@@ -47,11 +47,30 @@ def user_message(detail: str | None) -> str:
 	text = (detail or "").lower()
 	if "already registered" in text or "already verified" in text:
 		return _("This number is already registered.")
+	if _payment_access_error(text):
+		return payment_user_message()
 	if any(marker in text for marker in _PERMISSION_MARKERS):
 		return _("WhatsApp could not finish setup. A Meta app admin needs to grant WhatsApp permissions, then connect again.")
 	if "could not reach" in text or "timed out" in text or "timeout" in text:
 		return _("Could not reach WhatsApp. Check the connection and try again.")
 	return _("WhatsApp could not finish setup. Try connecting again.")
+
+
+def _payment_access_error(text: str) -> bool:
+	"""True for Graph (#10) Paid Message Account / payment-method failures."""
+	if "(#10)" in text or "#10" in text or "code\":10" in text or "code': 10" in text:
+		return True
+	if "paid message account" in text:
+		return True
+	if "payment method" in text:
+		return True
+	return False
+
+
+def payment_user_message() -> str:
+	return _(
+		"This WhatsApp account needs a payment method in Meta Business Manager, or the app cannot access the Paid Message Account. Add billing in Meta, then refresh status and try again."
+	)
 
 
 def make_pin() -> str:
@@ -125,10 +144,12 @@ def complete_signup(
 	phone_number_id: str | None = None,
 	account_name: str | None = None,
 	business_app: bool | int | str | None = False,
+	messaging_account_id: str | None = None,
 ) -> dict[str, Any]:
 	code = (code or "").strip()
 	waba_id = (waba_id or "").strip()
 	phone_number_id = (phone_number_id or "").strip()
+	messaging_account_id = (messaging_account_id or "").strip()
 	account_name = (account_name or "").strip()
 	if not code:
 		frappe.throw(_("Embedded Signup did not return a code."))
@@ -143,6 +164,8 @@ def complete_signup(
 		phone_number_id = phone_number_id or str(found.get("phone_number_id") or "")
 	if not waba_id.isdigit() or not phone_number_id.isdigit():
 		frappe.throw(_("Embedded Signup did not return a WhatsApp account ID and phone number ID."))
+	if messaging_account_id and not messaging_account_id.isdigit():
+		messaging_account_id = ""
 
 	from nudg.integrations.coexistence import on_business_app, start_sync
 
@@ -152,9 +175,11 @@ def complete_signup(
 		phone_mode.get("platform_type"),
 		signup_event=bool(frappe.utils.cint(business_app)),
 	)
+	# Prefer Messaging account id for subscribed_apps when Meta returns it (2026 WAAC).
+	subscribe_id = messaging_account_id or waba_id
 	pin = "" if coexistence else make_pin()
 	subscribed, registered, warnings = _finish_cloud(
-		waba_id,
+		subscribe_id,
 		phone_number_id,
 		token,
 		pin,
@@ -166,23 +191,37 @@ def complete_signup(
 			found = _discover_or_empty(token, settings["app_id"], settings["app_secret"], version)
 		alt_waba, alt_phone = _alternate_ids(waba_id, phone_number_id, found)
 		if alt_waba and alt_phone:
+			alt_subscribe = messaging_account_id or alt_waba
 			alt_subscribed, alt_registered, alt_warnings = _finish_cloud(
-				alt_waba, alt_phone, token, pin, version, skip_register=coexistence
+				alt_subscribe, alt_phone, token, pin, version, skip_register=coexistence
 			)
 			if not alt_warnings:
 				waba_id, phone_number_id = alt_waba, alt_phone
+				subscribe_id = alt_subscribe
 				subscribed, registered, warnings = alt_subscribed, alt_registered, alt_warnings
 
+	payment_ok = check_waba_payment_method(subscribe_id, token, version)
+	if payment_ok is False:
+		warnings.append(payment_user_message())
+
 	title = account_name or _account_title(phone_number_id, token, version, found)
+	display = _mobile_title(str(phone_mode.get("display_phone_number") or "")) or (
+		_mobile_title(str((found or {}).get("display_phone_number") or "")) if found else ""
+	)
 	account = _upsert_account(
 		account_name=title,
 		phone_id=phone_number_id,
-		business_id=waba_id,
+		business_id=subscribe_id,
 		access_token=token,
 		app_id=settings["app_id"],
 		pin=pin if registered and not coexistence else "",
 		coexistence=coexistence,
 		platform_type=str(phone_mode.get("platform_type") or ""),
+		messaging_account_id=messaging_account_id,
+		payment_ok=payment_ok,
+		meta_phone_status=str(phone_mode.get("status") or ""),
+		code_verification_status=str(phone_mode.get("code_verification_status") or ""),
+		display_phone_number=display,
 	)
 	sync_warnings: list[str] = []
 	if coexistence:
@@ -194,8 +233,11 @@ def complete_signup(
 		"account_name": stored_name,
 		"phone_number_id": phone_number_id,
 		"waba_id": waba_id,
+		"messaging_account_id": messaging_account_id or "",
 		"pin": pin if registered and not coexistence else "",
 		"coexistence": coexistence,
+		"payment_ok": payment_ok,
+		"meta_phone_status": str(phone_mode.get("status") or ""),
 		"ready": bool(subscribed and (registered or coexistence)),
 		"warnings": warnings + sync_warnings,
 	}
@@ -263,6 +305,38 @@ def subscribe_app(waba_id: str, token: str, version: str) -> None:
 		f"https://graph.facebook.com/{version}/{waba_id}/subscribed_apps",
 		token=token,
 	)
+
+
+def check_waba_payment_method(account_id: str, token: str, version: str) -> bool | None:
+	"""Return True/False from health_status, or None when Meta could not be reached.
+
+	Matches the Meta sample: a WABA entity error whose possible_solution mentions
+	payment method means no valid payment method is attached.
+	"""
+	account_id = (account_id or "").strip()
+	if not account_id.isdigit():
+		return None
+	try:
+		health_data = _graph(
+			"GET",
+			f"https://graph.facebook.com/{version}/{account_id}",
+			params={"fields": "health_status"},
+			token=token,
+		)
+	except EmbeddedSignupError as exc:
+		_log_meta(exc.detail)
+		return None
+	status = (health_data or {}).get("health_status") or {}
+	entities = status.get("entities") or []
+	waba_entity = next((row for row in entities if row.get("entity_type") == "WABA"), None)
+	if not waba_entity:
+		# No WABA entity errors reported — treat as healthy (sample behavior).
+		return True
+	errors = waba_entity.get("errors") or []
+	has_payment_error = any(
+		"payment method" in str(err.get("possible_solution") or "").lower() for err in errors
+	)
+	return not has_payment_error
 
 
 def register_phone(phone_number_id: str, token: str, pin: str, version: str) -> None:
@@ -387,8 +461,12 @@ def _request_graph(
 		body = {}
 	if response.status_code >= 400 or (isinstance(body, dict) and body.get("error")):
 		message = ""
+		code = None
 		if isinstance(body, dict) and isinstance(body.get("error"), dict):
 			message = body["error"].get("message") or ""
+			code = body["error"].get("code")
+		if code is not None and f"(#{code})" not in message:
+			message = f"(#{code}) {message}".strip()
 		detail = redact(message or response.text or f"Meta returned HTTP {response.status_code}")
 		raise EmbeddedSignupError(user_message(detail), detail)
 	return body if isinstance(body, dict) else {}
@@ -432,13 +510,91 @@ def _phone_mode(phone_number_id: str, token: str, version: str) -> dict[str, Any
 		body = _graph(
 			"GET",
 			f"https://graph.facebook.com/{version}/{phone_number_id}",
-			params={"fields": "is_on_biz_app,platform_type,display_phone_number"},
+			params={
+				"fields": "is_on_biz_app,platform_type,display_phone_number,status,code_verification_status",
+			},
 			token=token,
 		)
 	except EmbeddedSignupError as exc:
 		_log_meta(exc.detail)
 		return {}
 	return body or {}
+
+
+def display_meta_phone_status(status: str | None, code_verification_status: str | None = None) -> str:
+	"""Map Meta phone fields to a short desk label (sample PhoneStatus)."""
+	code = (code_verification_status or "").strip().upper()
+	raw = (status or "").strip().upper()
+	if code == "NOT_VERIFIED":
+		return "UNVERIFIED"
+	if raw == "PENDING":
+		return "DISCONNECTED"
+	return raw or "UNKNOWN"
+
+
+def refresh_account_meta_status(account: str) -> dict[str, Any]:
+	"""Re-fetch phone connection + payment health for one WA Account."""
+	account = (account or "").strip()
+	if not account or not frappe.db.exists("WA Account", account):
+		frappe.throw(_("WhatsApp account not found."))
+	doc = frappe.get_doc("WA Account", account)
+	token = ""
+	if hasattr(doc, "get_password"):
+		try:
+			token = (doc.get_password("access_token", raise_exception=False) or "").strip()
+		except Exception:
+			token = ""
+	if not token:
+		token = (doc.get("access_token") or "").strip()
+	phone_id = (doc.get("phone_id") or "").strip()
+	if not token or not phone_id.isdigit():
+		frappe.throw(_("This account is missing a Meta access token or phone ID."))
+
+	settings = frappe.get_single("WA Settings") if frappe.db.exists("DocType", "WA Settings") else None
+	version = GRAPH_DEFAULT
+	if settings:
+		version = (getattr(settings, "graph_api_version", None) or GRAPH_DEFAULT).strip() or GRAPH_DEFAULT
+	signup = public_config()
+	if signup.get("graph_api_version"):
+		version = str(signup["graph_api_version"])
+
+	phone_mode = _phone_mode(phone_id, token, version)
+	messaging_id = ""
+	if frappe.db.has_column("WA Account", "messaging_account_id"):
+		messaging_id = (doc.get("messaging_account_id") or "").strip()
+	health_id = messaging_id or (doc.get("business_id") or "").strip()
+	payment_ok = check_waba_payment_method(health_id, token, version) if health_id else None
+
+	doc.flags.allow_embedded_credential_update = True
+	meta = frappe.get_meta("WA Account")
+	display = _mobile_title(str(phone_mode.get("display_phone_number") or ""))
+	meta_status = str(phone_mode.get("status") or "")
+	code_status = str(phone_mode.get("code_verification_status") or "")
+	platform_type = str(phone_mode.get("platform_type") or "")
+	if display and meta.get_field("display_phone_number"):
+		doc.display_phone_number = display
+	if meta.get_field("meta_phone_status"):
+		doc.meta_phone_status = meta_status
+	if meta.get_field("code_verification_status"):
+		doc.code_verification_status = code_status
+	if meta.get_field("platform_type") and platform_type:
+		doc.platform_type = platform_type
+	if meta.get_field("payment_ok") and payment_ok is not None:
+		doc.payment_ok = 1 if payment_ok else 0
+	if meta.get_field("payment_checked_on"):
+		doc.payment_checked_on = frappe.utils.now_datetime()
+	doc.save(ignore_permissions=True)
+	frappe.db.commit()
+
+	return {
+		"account": doc.name,
+		"payment_ok": bool(payment_ok) if payment_ok is not None else None,
+		"meta_phone_status": meta_status,
+		"code_verification_status": code_status,
+		"display_status": display_meta_phone_status(meta_status, code_status),
+		"platform_type": platform_type or str(doc.get("platform_type") or ""),
+		"display_phone_number": display or str(doc.get("display_phone_number") or ""),
+	}
 
 
 def _finish_cloud(
@@ -593,6 +749,11 @@ def _upsert_account(
 	pin: str,
 	coexistence: bool = False,
 	platform_type: str = "",
+	messaging_account_id: str = "",
+	payment_ok: bool | None = None,
+	meta_phone_status: str = "",
+	code_verification_status: str = "",
+	display_phone_number: str = "",
 ) -> str:
 	existing = frappe.db.get_value("WA Account", {"phone_id": phone_id}, "name")
 	if existing:
@@ -623,6 +784,18 @@ def _upsert_account(
 		doc.coexistence = 1 if coexistence else 0
 	if platform_type and meta.get_field("platform_type"):
 		doc.platform_type = platform_type
+	if messaging_account_id and meta.get_field("messaging_account_id"):
+		doc.messaging_account_id = messaging_account_id
+	if meta.get_field("payment_ok") and payment_ok is not None:
+		doc.payment_ok = 1 if payment_ok else 0
+	if meta.get_field("payment_checked_on") and payment_ok is not None:
+		doc.payment_checked_on = frappe.utils.now_datetime()
+	if meta_phone_status and meta.get_field("meta_phone_status"):
+		doc.meta_phone_status = meta_phone_status
+	if code_verification_status and meta.get_field("code_verification_status"):
+		doc.code_verification_status = code_verification_status
+	if display_phone_number and meta.get_field("display_phone_number"):
+		doc.display_phone_number = display_phone_number
 	if existing:
 		doc.save(ignore_permissions=True)
 	else:
