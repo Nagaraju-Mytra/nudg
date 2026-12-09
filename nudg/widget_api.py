@@ -28,14 +28,24 @@ def _get_active_widget_inbox(website_token: str):
 	token = (website_token or "").strip()
 	if not token:
 		frappe.throw(_("Missing website token."), frappe.PermissionError)
-	name = frappe.db.get_value(
-		"Nudg Inbox",
-		{"website_token": token, "status": "Active"},
-		"name",
-	)
+
+	from nudg.security import cache_get, cache_set
+
+	cache_key = f"nudg:widget:token:{token}"
+	name = cache_get(cache_key)
+	if not name:
+		name = frappe.db.get_value(
+			"Nudg Inbox",
+			{"website_token": token, "status": "Active"},
+			"name",
+		)
+		if name:
+			cache_set(cache_key, name, 120)
 	if not name:
 		frappe.throw(_("Invalid or inactive widget token."), frappe.PermissionError)
-	inbox = frappe.get_doc("Nudg Inbox", name)
+	inbox = frappe.get_cached_doc("Nudg Inbox", name)
+	if getattr(inbox, "status", None) != "Active":
+		frappe.throw(_("Invalid or inactive widget token."), frappe.PermissionError)
 	origin = _request_origin()
 	if origin and not inbox.allows_origin(origin):
 		frappe.throw(_("Origin is not allowed for this widget."), frappe.PermissionError)
@@ -249,8 +259,13 @@ def set_user(
 
 
 @frappe.whitelist(allow_guest=True)
-@rate_limit(limit=60, seconds=60)
-def get_messages(website_token: str, session_token: str, limit: int = 50) -> dict[str, Any]:
+@rate_limit(limit=300, seconds=60)
+def get_messages(
+	website_token: str,
+	session_token: str,
+	limit: int = 50,
+	after: str | None = None,
+) -> dict[str, Any]:
 	inbox = _get_active_widget_inbox(website_token)
 	source_id = _verify_session(inbox, session_token)
 	if not source_id:
@@ -261,9 +276,13 @@ def get_messages(website_token: str, session_token: str, limit: int = 50) -> dic
 		identified = not source_id.startswith("vis_")
 		return {"messages": [], "status": None, "pubsub_token": None, "identified": identified}
 
+	filters: dict[str, Any] = {"conversation": conv.name, "is_private": 0}
+	if after:
+		filters["creation"] = [">", after]
+
 	rows = frappe.get_all(
 		"Nudg Message",
-		filters={"conversation": conv.name, "is_private": 0},
+		filters=filters,
 		fields=["name", "body", "direction", "sender_name", "content_type", "creation"],
 		order_by="creation asc",
 		limit_page_length=min(int(limit or 50), 200),
@@ -303,6 +322,8 @@ def send_message(
 	pre_chat = pre_chat if isinstance(pre_chat, dict) else {}
 
 	conv = _active_conversation(inbox.name, source_id)
+	now = now_datetime()
+	is_new_conv = not conv
 	if not conv:
 		contact_name = _find_or_create_contact(
 			source_id=source_id,
@@ -316,21 +337,11 @@ def send_message(
 			"contact": contact_name,
 			"source_id": source_id,
 			"status": "Open",
-			"last_incoming_at": now_datetime(),
-			"last_message_at": now_datetime(),
+			"last_incoming_at": now,
+			"last_message_at": now,
 			"unread_count": 1,
 		})
 		conv.insert(ignore_permissions=True)
-	else:
-		updates: dict[str, Any] = {
-			"last_incoming_at": now_datetime(),
-			"last_message_at": now_datetime(),
-			"unread_count": int(conv.unread_count or 0) + 1,
-		}
-		if conv.status in ("Resolved", "Snoozed"):
-			updates["status"] = "Open"
-		conv.db_set(updates)
-		conv.reload()
 
 	sender_name = frappe.db.get_value("Contact", conv.contact, "first_name") or "Visitor"
 	msg_doc = frappe.get_doc({
@@ -346,10 +357,18 @@ def send_message(
 		"body": text,
 	})
 	msg_doc.insert(ignore_permissions=True)
-	conv.db_set(
-		"last_message_details",
-		json.dumps({"body": text[:120], "direction": "Incoming", "sender": sender_name}),
-	)
+
+	conv_updates: dict[str, Any] = {
+		"last_message_details": json.dumps({"body": text[:120], "direction": "Incoming", "sender": sender_name}),
+	}
+	if not is_new_conv:
+		conv_updates["last_incoming_at"] = now
+		conv_updates["last_message_at"] = now
+		conv_updates["unread_count"] = int(conv.unread_count or 0) + 1
+		if conv.status in ("Resolved", "Snoozed"):
+			conv_updates["status"] = "Open"
+			conv.status = "Open"
+	frappe.db.set_value("Nudg Conversation", conv.name, conv_updates, update_modified=False)
 
 	msg_dict = _sanitize_message(msg_doc.as_dict())
 	_publish_inbox_update(inbox, conv, msg_dict)
@@ -456,6 +475,8 @@ def _require_login() -> None:
 @frappe.whitelist()
 def list_widget_inboxes() -> list[dict[str, Any]]:
 	_require_login()
+	if not frappe.db.exists("DocType", "Nudg Inbox"):
+		return []
 	return frappe.get_list(
 		"Nudg Inbox",
 		fields=[
@@ -528,6 +549,8 @@ def get_widget_hmac_secret(inbox: str) -> dict[str, str]:
 @frappe.whitelist()
 def list_widget_conversations(status: str | None = None, inbox: str | None = None) -> list[dict[str, Any]]:
 	_require_login()
+	if not frappe.db.exists("DocType", "Nudg Conversation"):
+		return []
 	filters: dict[str, Any] = {}
 	if status and status != "all":
 		filters["status"] = status
@@ -589,6 +612,13 @@ def get_widget_thread(conversation: str) -> dict[str, Any]:
 	conv.check_permission("read")
 	if conv.unread_count:
 		conv.db_set("unread_count", 0)
+		if not getattr(getattr(frappe.local, "flags", None), "in_test", False):
+			frappe.db.commit()
+		frappe.publish_realtime(
+			"nudg_inbox",
+			{"channel": "web_widget", "conversation": conv.name, "unread_count": 0},
+			after_commit=True,
+		)
 	messages = frappe.get_list(
 		"Nudg Message",
 		filters={"conversation": conv.name},
@@ -759,6 +789,8 @@ def create_linked_record(
 @frappe.whitelist()
 def list_external_sites() -> list[dict[str, Any]]:
 	_require_login()
+	if not frappe.db.exists("DocType", "Nudg External Site"):
+		return []
 	sites = frappe.get_list(
 		"Nudg External Site",
 		fields=["name", "site_name", "site_url", "status", "api_key", "last_error", "modified"],

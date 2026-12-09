@@ -64,7 +64,8 @@ class TestWebhookAdversarialSecurity(unittest.TestCase):
 		self.mock_request.get_data.return_value = b""
 		frappe.local.request = self.mock_request
 
-		self.secret = "production_super_secret_webhook_key_2026"
+		self.secret = "test_webhook_secret"
+		frappe.db.get_single_value.return_value = self.secret
 		self.raw_payload = json.dumps({
 			"entry": [
 				{
@@ -111,10 +112,8 @@ class TestWebhookAdversarialSecurity(unittest.TestCase):
 		spoofed_header = self._compute_valid_signature(self.raw_payload, attacker_secret)
 
 		with patch("frappe.get_request_header", return_value=spoofed_header):
-			with patch.object(webhook, "_resolve_channel", return_value=None):
-				with patch.object(webhook, "_get_webhook_secret", return_value=self.secret):
-					with self.assertRaises(frappe.AuthenticationError):
-						webhook.handler()
+			with self.assertRaises(frappe.AuthenticationError):
+				webhook.handler()
 
 	def test_hmac_tampered_signature_one_bit_rejected(self):
 		"""Valid signature with 1 character flipped must raise AuthenticationError."""
@@ -123,26 +122,20 @@ class TestWebhookAdversarialSecurity(unittest.TestCase):
 		tampered = valid_header[:-1] + ("0" if valid_header[-1] != "0" else "1")
 
 		with patch("frappe.get_request_header", return_value=tampered):
-			with patch.object(webhook, "_resolve_channel", return_value=None):
-				with patch.object(webhook, "_get_webhook_secret", return_value=self.secret):
-					with self.assertRaises(frappe.AuthenticationError):
-						webhook.handler()
+			with self.assertRaises(frappe.AuthenticationError):
+				webhook.handler()
 
 	def test_hmac_missing_header_rejected(self):
 		"""Missing X-Hub-Signature-256 header must raise AuthenticationError."""
 		with patch("frappe.get_request_header", return_value=None):
-			with patch.object(webhook, "_resolve_channel", return_value=None):
-				with patch.object(webhook, "_get_webhook_secret", return_value=self.secret):
-					with self.assertRaises(frappe.AuthenticationError):
-						webhook.handler()
+			with self.assertRaises(frappe.AuthenticationError):
+				webhook.handler()
 
 	def test_hmac_empty_header_rejected(self):
 		"""Empty string X-Hub-Signature-256 header must raise AuthenticationError."""
 		with patch("frappe.get_request_header", return_value=""):
-			with patch.object(webhook, "_resolve_channel", return_value=None):
-				with patch.object(webhook, "_get_webhook_secret", return_value=self.secret):
-					with self.assertRaises(frappe.AuthenticationError):
-						webhook.handler()
+			with self.assertRaises(frappe.AuthenticationError):
+				webhook.handler()
 
 	def test_hmac_malformed_prefixes_rejected(self):
 		"""Header with sha1=, md5=, Bearer, or uppercase SHA256= must raise AuthenticationError."""
@@ -159,10 +152,8 @@ class TestWebhookAdversarialSecurity(unittest.TestCase):
 		for bad_header in malformed_headers:
 			with self.subTest(bad_header=bad_header):
 				with patch("frappe.get_request_header", return_value=bad_header):
-					with patch.object(webhook, "_resolve_channel", return_value=None):
-						with patch.object(webhook, "_get_webhook_secret", return_value=self.secret):
-							with self.assertRaises(frappe.AuthenticationError):
-								webhook.handler()
+					with self.assertRaises(frappe.AuthenticationError):
+						webhook.handler()
 
 	def test_hmac_payload_tampered_after_signing_rejected(self):
 		"""Signature valid for Payload A, but Payload B sent; must raise AuthenticationError."""
@@ -172,10 +163,8 @@ class TestWebhookAdversarialSecurity(unittest.TestCase):
 
 		self.mock_request.get_data.return_value = tampered_body
 		with patch("frappe.get_request_header", return_value=sig):
-			with patch.object(webhook, "_resolve_channel", return_value=None):
-				with patch.object(webhook, "_get_webhook_secret", return_value=self.secret):
-					with self.assertRaises(frappe.AuthenticationError):
-						webhook.handler()
+			with self.assertRaises(frappe.AuthenticationError):
+				webhook.handler()
 
 	def test_hmac_timing_attack_uses_compare_digest(self):
 		"""Verify that _verify_signature explicitly delegates to constant-time hmac.compare_digest."""
@@ -536,7 +525,7 @@ class TestRepositoryStatusTransitionsAdversarial(unittest.TestCase):
 			"MSG-001" if fieldname == "name" or (isinstance(name_or_filters, dict) and "message_id" in name_or_filters) else "Sent"
 		)
 
-		with patch("frappe.publish_realtime") as mock_realtime:
+		with patch("nudg.integrations.repository.message_repo.publish_account_event") as mock_realtime:
 			err_data = [{"code": 131026, "title": "Message undeliverable"}]
 			updated = DeskMessageRepository.update_message_status(
 				"wamid.123",

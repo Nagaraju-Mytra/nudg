@@ -59,11 +59,13 @@ user_invitation = {
 
 permission_query_conditions = {
 	"WA Profile": "nudg.security.get_tenant_conversation_query",
+	"WA Message": "nudg.security.get_tenant_message_query",
 	"UTM Campaign": "nudg.security.get_tenant_campaign_query",
 	"WA Quick Reply": "nudg.security.get_tenant_quick_reply_query",
 	"WA Catalog": "nudg.security.get_tenant_catalog_query",
 	"WA Catalog Item": "nudg.security.get_tenant_catalog_item_query",
 	"WA Template": "nudg.security.get_tenant_template_query",
+	"WA Flow": "nudg.security.get_tenant_flow_query",
 	"WA Bulk Message": "nudg.security.get_tenant_bulk_query",
 	"WA Campaign": "nudg.security.get_tenant_whatsapp_campaign_query",
 	"WA Recipient List": "nudg.security.get_tenant_recipient_list_query",
@@ -81,11 +83,13 @@ permission_query_conditions = {
 
 has_permission = {
 	"WA Profile": "nudg.security.has_tenant_permission",
+	"WA Message": "nudg.security.has_message_permission",
 	"UTM Campaign": "nudg.security.has_tenant_permission",
 	"WA Quick Reply": "nudg.security.has_tenant_permission",
 	"WA Catalog": "nudg.security.has_tenant_permission",
 	"WA Catalog Item": "nudg.security.has_tenant_permission",
 	"WA Template": "nudg.security.has_tenant_permission",
+	"WA Flow": "nudg.security.has_tenant_permission",
 	"WA Bulk Message": "nudg.security.has_tenant_permission",
 	"WA Campaign": "nudg.security.has_tenant_permission",
 	"WA Recipient List": "nudg.security.has_tenant_permission",
@@ -107,8 +111,11 @@ export_python_type_annotations = True
 # payload for chatbot button ids and WhatsApp Flow replies, then calls it.
 override_whitelisted_methods = {
 	"whatsapp.whatsapp.webhook.handler": "nudg.integrations.webhook.handler",
-	"whatsapp.whatsapp.api.messages.send_message": "nudg.integrations.site_store.send_message",
-	"whatsapp.whatsapp.api.messages.send_template": "nudg.integrations.site_store.send_template_message",
+	"whatsapp.whatsapp.api.messages.send_message": "nudg.integrations.whatsapp.scoped_api.send_message",
+	"whatsapp.whatsapp.api.messages.send_template": "nudg.integrations.whatsapp.scoped_api.send_template_message",
+	"whatsapp.whatsapp.api.messages.send_flow": "nudg.integrations.whatsapp.scoped_api.send_flow",
+	"whatsapp.whatsapp.api.messages.get_messages": "nudg.integrations.whatsapp.scoped_api.get_reference_messages",
+	"whatsapp.whatsapp.api.messages.get_conversation": "nudg.integrations.whatsapp.scoped_api.get_conversation",
 }
 
 extend_bootinfo = ["nudg.desk_access.extend_bootinfo"]
@@ -157,6 +164,7 @@ doc_events = {
 		"on_trash": "nudg.security.on_nudg_company_change",
 	},
 	"WA Profile": {
+		"validate": "nudg.security.lock_profile_identity",
 		"on_update": "nudg.services.assignments.on_conversation_update",
 	},
 	"WA Message": {

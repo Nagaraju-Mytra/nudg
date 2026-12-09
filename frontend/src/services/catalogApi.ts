@@ -21,8 +21,8 @@ export async function listCatalogs(account?: string) {
 }
 
 /** Pass status '' to list active and inactive products. */
-export async function listCatalogItems(catalog?: string, status = 'Active') {
-  return call<any[]>('nudg.desk_api.list_catalog_items', { catalog, status })
+export async function listCatalogItems(catalog?: string, status = 'Active', account?: string) {
+  return call<any[]>('nudg.desk_api.list_catalog_items', { catalog, status, account })
 }
 
 /** Push local changes to Meta, then pull Meta's products back. */
@@ -84,10 +84,10 @@ export async function useQuickReply(name: string) {
   return call<{ body: string; title: string; name: string }>('nudg.desk_api.use_quick_reply', { name })
 }
 
-export async function listAssignableUsers(txt = '') {
+export async function listAssignableUsers(txt = '', account?: string) {
   return call<Array<{ value: string; label: string; description?: string }>>(
     'nudg.desk_api.list_assignable_users',
-    { txt },
+    { txt, account },
   )
 }
 

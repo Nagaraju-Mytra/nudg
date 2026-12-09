@@ -1,5 +1,5 @@
 <script setup lang="ts">
-import { computed, onMounted, ref } from 'vue'
+import { computed, onMounted, ref, watch } from 'vue'
 import { useMediaQuery } from '@vueuse/core'
 import { Alert, Badge, Button, Dialog, FileUploader, FormControl, Select, TextInput, toast } from 'frappe-ui'
 import AccountSelect from '@/components/AccountSelect.vue'
@@ -47,10 +47,10 @@ const theme: Record<string, 'green' | 'amber' | 'red' | 'gray'> = {
 
 const { selectedAccount: currentAccount, accountOptions, pickCreateAccount } = useAccountGate()
 
-// Templates for the navbar number only (templates without an account are shared).
+// The server scopes templates to the number selected in the account menu.
 const templates = computed(() =>
   (desk.inbox.value?.templates || []).filter(
-    (template) => !currentAccount.value || !template.whatsapp_account || template.whatsapp_account === currentAccount.value,
+    (template) => !currentAccount.value || template.whatsapp_account === currentAccount.value,
   ),
 )
 
@@ -183,10 +183,12 @@ function startSending(template: Template) {
 
 async function send() {
   if (!sending.value || !recipient.value) return
-  await desk.openProfile(recipient.value)
-  await desk.sendTemplate(sending.value)
-  sending.value = null
-  toast.success('Template sent to conversation!')
+  const template = sending.value
+  const profile = recipient.value
+  await desk.openProfile(profile)
+  if (sending.value !== template || desk.thread.value?.profile.name !== profile ||
+      desk.thread.value.profile.whatsapp_account !== template.whatsapp_account) return
+  if (await desk.sendTemplate(template)) sending.value = null
 }
 
 function selectTemplate(t: Template) {
@@ -195,6 +197,14 @@ function selectTemplate(t: Template) {
 }
 
 const templateEditorOpen = ref(false)
+watch(currentAccount, () => {
+  selected.value = null
+  sending.value = null
+  recipient.value = ''
+  showDetail.value = false
+  templateEditorOpen.value = false
+  templateDeleteOpen.value = false
+}, { flush: 'sync' })
 const templateDeleteOpen = ref(false)
 const templateSaving = ref(false)
 const templateAction = ref<'draft' | 'submit' | 'delete' | null>(null)

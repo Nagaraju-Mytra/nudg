@@ -1,5 +1,5 @@
 <script setup lang="ts">
-import { computed, onMounted, ref, watch } from 'vue'
+import { computed, ref, watch } from 'vue'
 import { Avatar, Button, Combobox, Dialog, toast } from 'frappe-ui'
 import { isManager } from '@/stores/desk'
 import { whatsappScreen } from '@/utils/format'
@@ -50,9 +50,11 @@ const usersLoading = ref(false)
 let userSearchTimer = 0
 
 async function loadUsers(txt = '') {
+  const profile = props.thread.profile
   usersLoading.value = true
   try {
-    const rows = await listAssignableUsers(txt)
+    const rows = await listAssignableUsers(txt, profile.whatsapp_account)
+    if (props.thread.profile.name !== profile.name) return
     userOptions.value = Array.isArray(rows) ? rows : []
   } catch {
     userOptions.value = []
@@ -61,8 +63,10 @@ async function loadUsers(txt = '') {
   }
 }
 
-onMounted(() => {
-  void loadUsers('')
+watch(() => props.thread.profile.name, () => {
+  userOptions.value = []
+  assignDialogOpen.value = false
+  window.clearTimeout(userSearchTimer)
 })
 
 watch(assignDialogOpen, (open) => {

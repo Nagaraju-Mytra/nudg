@@ -922,7 +922,7 @@ watch(activeTab, (tab) => {
               title="Webhook & Delivery Logs"
               description="Inspect inbound webhooks and outbound message status events."
             >
-              <Button variant="subtle" size="sm" label="View Logs" @click="openRoute('/integrations/logs')" />
+              <Button variant="subtle" size="sm" label="View Logs" @click="openRoute('/logs')" />
             </SettingsRow>
           </div>
         </SettingsBody>

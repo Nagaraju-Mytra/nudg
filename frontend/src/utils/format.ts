@@ -109,7 +109,7 @@ export function whatsappScreen(doctype: string): { path: string; manager?: boole
     'wa quick reply': { path: '/settings' },
     'wa campaign recipient': { path: '/marketing', manager: true },
     'wa signup settings': { path: '/integrations', manager: true },
-    'wa log': { path: '/integrations/logs', manager: true },
+    'wa log': { path: '/logs', manager: true },
     'wa profile': { path: '/conversations' },
     'wa message': { path: '/conversations' },
   }

@@ -132,11 +132,12 @@ def list_items(
 	status: str | None = "Active",
 	start: int | None = 0,
 	limit: int | None = None,
+	account: str | None = None,
 ) -> list[dict]:
 	from nudg.paging import page_limit, page_start
 
 	frappe.has_permission("WA Catalog Item", "read", throw=True)
-	filters: dict = {}
+	filters: dict = {"whatsapp_account": account} if account else {}
 	if catalog:
 		filters["catalog"] = catalog
 	if status:
@@ -155,17 +156,19 @@ def list_items(
 		for catalog_row in frappe.get_list(
 			"WA Catalog",
 			filters={"name": ["in", catalog_names]},
-			fields=["name", "catalog_name", "meta_catalog_id"],
+			fields=["name", "catalog_name", "meta_catalog_id", "whatsapp_account"],
 			limit_page_length=len(catalog_names),
 		):
 			catalogs[catalog_row.name] = catalog_row
+	visible = []
 	for row in rows:
 		catalog_row = catalogs.get(row.get("catalog"))
-		if not catalog_row:
+		if not catalog_row or catalog_row.get("whatsapp_account") != row.get("whatsapp_account"):
 			continue
 		row["catalog_name"] = catalog_row.get("catalog_name")
 		row["meta_catalog_id"] = catalog_row.get("meta_catalog_id")
-	return rows
+		visible.append(row)
+	return visible
 
 
 def request_sync(catalog: str) -> dict:

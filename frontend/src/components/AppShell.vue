@@ -91,7 +91,9 @@ const operationsNav = computed(() => {
     return [
       ...base,
       { to: '/external-sites', label: 'External Sites', icon: 'lucide-globe' },
-      ...(capabilities.value.whatsapp ? [{ to: '/integrations/logs', label: 'Logs', icon: 'lucide-scroll-text' }] : []),
+      ...(capabilities.value.whatsapp || capabilities.value.web_widget
+        ? [{ to: '/logs', label: 'Logs', icon: 'lucide-scroll-text' }]
+        : []),
     ]
   }
   return base
@@ -104,7 +106,7 @@ const domainForRoute = computed<NavDomain>(() => {
   if (['/marketing', '/catalogs', '/template-studio'].some((r) => p.startsWith(r))) {
     return 'studio'
   }
-  if (['/analytics', '/integrations', '/external-sites', '/automation'].some((r) => p.startsWith(r))) {
+  if (['/analytics', '/integrations', '/external-sites', '/automation', '/logs'].some((r) => p.startsWith(r))) {
     return 'operations'
   }
   return 'messaging'

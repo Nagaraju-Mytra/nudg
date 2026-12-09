@@ -33,7 +33,9 @@ export function useAccountGate(options?: {
 
   /** Prefer desk.account when it is a real linked number; else default / first account. */
   function pickAccount(): string {
-    return defaultWriteAccount(accounts.value, desk.account.value || null)
+    const selected = selectedAccount.value
+    if (selected) return accounts.value.some((row) => row.name === selected) ? selected : ''
+    return defaultWriteAccount(accounts.value)
   }
 
   /** Chatwoot-style create initializer: requires explicit pick when All Accounts + 2+ numbers. */

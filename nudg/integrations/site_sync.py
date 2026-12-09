@@ -147,6 +147,8 @@ def flag_message_for_client(doc, method=None) -> None:
 		account = (doc.get("whatsapp_account") or "").strip()
 		if not account or not (doc.get("message_id") or "").strip():
 			return
+		if not frappe.db.has_column("WA Account", "erp_status"):
+			return
 		if frappe.db.get_value("WA Account", account, "erp_status") != "Error":
 			return
 		if not (frappe.db.get_value("WA Account", account, "erp_site_url") or "").strip():

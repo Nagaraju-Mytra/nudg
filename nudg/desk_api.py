@@ -59,9 +59,10 @@ def list_catalog_items(
 	status: str | None = "Active",
 	start: int | None = 0,
 	limit: int | None = None,
+	account: str | None = None,
 ) -> list:
 	_require_login()
-	return catalog_service.list_items(catalog, status, start=start, limit=limit)
+	return catalog_service.list_items(catalog, status, start=start, limit=limit, account=account)
 
 
 @frappe.whitelist()
@@ -223,10 +224,10 @@ def _catalog_recipient(profile: str):
 
 def _catalog_sender(profile_doc, catalog_doc) -> str:
 	"""Send from the chat's own number. Meta only shows a catalog linked to that number's account."""
-	account = profile_doc.whatsapp_account or catalog_doc.whatsapp_account
+	account = profile_doc.whatsapp_account
 	if not account:
 		frappe.throw(_("This chat has no WhatsApp account."))
-	if catalog_doc.whatsapp_account and account != catalog_doc.whatsapp_account:
+	if account != catalog_doc.whatsapp_account:
 		frappe.throw(
 			_("Catalog '{0}' belongs to WhatsApp account {1}, but this chat is on {2}.").format(
 				catalog_doc.catalog_name, catalog_doc.whatsapp_account, account
@@ -375,11 +376,11 @@ def use_quick_reply(name: str) -> dict:
 
 
 @frappe.whitelist()
-def list_assignable_users(txt: str | None = None) -> list:
+def list_assignable_users(txt: str | None = None, account: str | None = None) -> list:
 	"""Assign-dialog options limited to the caller's WA Account team."""
 	_require_login()
 	needle = (txt or "").strip().lower()
-	names = assignments.get_assignable_account_users()
+	names = assignments.get_assignable_account_users(account=account)
 	if not assignments.can_view_team_users():
 		me = frappe.session.user
 		names = [me] if me in names else []
@@ -1298,9 +1299,9 @@ def _assign_local_template_name(doc, label: str) -> None:
 	"""
 	import re
 
-	from whatsapp.whatsapp.doctype.wa_template.wa_template import normalize_string
+	from nudg.integrations.whatsapp.adapter import normalize_template_name
 
-	derived = normalize_string(label)
+	derived = normalize_template_name(label)
 	if not derived or not re.match(r"^[a-zA-Z0-9_]+$", derived):
 		frappe.throw(
 			_("Template label must use letters, numbers, or spaces. Meta stores it as the template name.")
@@ -1441,18 +1442,18 @@ def sync_whatsapp_templates(account: str | None = None) -> dict:
 	frappe.clear_cache(doctype="WA Template")
 	if hasattr(frappe.local, "role_permissions"):
 		frappe.local.role_permissions = {}
-	from whatsapp.whatsapp.doctype.wa_template.wa_template import sync_from_account
+	from nudg.integrations.whatsapp.adapter import sync_account_templates
 
 	target = (account or "").strip()
 	if target:
 		_assert_account_access(target)
-		return sync_from_account(target)
+		return sync_account_templates(target)
 	from nudg.security import get_user_wa_accounts
 
 	names = get_user_wa_accounts(frappe.session.user) or []
 	if not names:
 		frappe.throw(_("No WhatsApp account is available to sync."))
-	return {"accounts": [{"account": item, **(sync_from_account(item) or {})} for item in names]}
+	return {"accounts": [{"account": item, **(sync_account_templates(item) or {})} for item in names]}
 
 
 def _assert_account_access(account: str) -> None:
@@ -1882,18 +1883,40 @@ def list_directory_profiles(account: str | None = None, query: str | None = None
 	return list_profiles(account, query)
 
 
-@frappe.whitelist()
+@frappe.whitelist(methods=["POST"])
 def save_directory_profile(
 	phone_number: str | None = None,
 	whatsapp_account: str | None = None,
 	profile_name: str | None = None,
 	status: str | None = None,
 	name: str | None = None,
+	consent_status: str | None = None,
+	consent_source: str | None = None,
 ) -> dict:
 	_require_login()
 	from nudg.services.directory import save_profile
 
-	return save_profile(name, profile_name, phone_number, whatsapp_account, status)
+	if consent_status is not None:
+		from nudg.security import is_account_manager
+
+		_require_manager()
+		if not whatsapp_account or not is_account_manager(whatsapp_account):
+			frappe.throw(_("You cannot manage consent for this WhatsApp account."), frappe.PermissionError)
+		if consent_status not in ("Opted-In", "Opted-Out") or not (consent_source or "").strip():
+			frappe.throw(_("Select the consent decision and enter its source."))
+		if not frappe.db.has_column("WA Profile", "consent_status"):
+			frappe.throw(_("Update Nudg's database schema before recording consent."))
+
+	result = save_profile(name, profile_name, phone_number, whatsapp_account, status)
+	if consent_status is not None:
+		from nudg.services.consent import set_consent_status
+
+		frappe.get_doc("WA Profile", result["name"]).check_permission("write")
+		set_consent_status(
+			result["name"], consent_status, reason=f"{frappe.session.user}: {(consent_source or '').strip()}"
+		)
+		result["consent_status"] = consent_status
+	return result
 
 
 @frappe.whitelist()

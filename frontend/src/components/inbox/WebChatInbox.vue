@@ -92,6 +92,7 @@ async function openThread(name: string) {
     thread.value = await call('nudg.widget_api.get_widget_thread', { conversation: name })
     const row = conversations.value.find((c) => c.name === name)
     if (row) row.unread_count = 0
+    window.dispatchEvent(new CustomEvent('nudg:channels-updated'))
     scrollBottom()
   } catch (err) {
     toast.error(errMsg(err))

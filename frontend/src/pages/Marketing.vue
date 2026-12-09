@@ -163,7 +163,7 @@ const accountOptions = computed(() => accountSelectOptions(desk.inbox.value?.acc
 function forAccount<T extends { whatsapp_account?: string }>(list: T[]): T[] {
   const account = currentAccount.value
   if (!account) return list
-  return list.filter((row) => !row.whatsapp_account || row.whatsapp_account === account)
+  return list.filter((row) => row.whatsapp_account === account)
 }
 
 const demoCampaigns = ref<any[]>([...sampleCampaigns])
@@ -208,7 +208,12 @@ function loadSample() {
   selectedCampaign.value = utmCampaigns.value.find((row) => row.name === selectedCampaign.value?.name) || utmCampaigns.value[0] || null
 }
 
+let listRequest = 0
+let detailRequest = 0
+
 async function load() {
+  const request = ++listRequest
+  const account = currentAccount.value || undefined
   loading.value = true
   error.value = null
   try {
@@ -216,43 +221,38 @@ async function load() {
       loadSample()
       return
     }
-    const account = currentAccount.value || undefined
-    recipientLists.value = (await listRecipientLists(account).catch(() => [])) || []
-    profiles.value = (await listRecipientProfiles(account).catch(() => [])) || []
-    utmCampaigns.value = (await listUtmCampaigns(account).catch(() => [])) || []
-    selectedCampaign.value = utmCampaigns.value.find((row) => row.name === selectedCampaign.value?.name) || utmCampaigns.value[0] || null
-    bulkRows.value = (await listBulkResults(account).catch(() => [])) || []
-    const result = await listCampaigns(account)
-    rows.value = result || []
-    const current = selected.value && rows.value.find((row) => row.name === selected.value.name)
-    if (current) {
-      selected.value = await getCampaign(current.name).catch(() => current)
-    } else {
-      selected.value = rows.value[0] || null
-    }
+    const [audiences, contacts, campaigns, results, schedules] = await Promise.all([
+      listRecipientLists(account).catch(() => []),
+      listRecipientProfiles(account).catch(() => []),
+      listUtmCampaigns(account).catch(() => []),
+      listBulkResults(account).catch(() => []),
+      listCampaigns(account),
+    ])
+    if (request !== listRequest) return
+    recipientLists.value = forAccount(audiences || [])
+    profiles.value = forAccount(contacts || [])
+    utmCampaigns.value = forAccount(campaigns || [])
+    bulkRows.value = forAccount(results || [])
+    rows.value = forAccount(schedules || [])
+    selectedCampaign.value = utmCampaigns.value.find((row) => row.name === selectedCampaign.value?.name) ||
+      utmCampaigns.value[0] || null
+    selected.value = rows.value.find((row) => row.name === selected.value?.name) || rows.value[0] || null
+    if (selected.value && showDetail.value) await open(selected.value)
   } catch (caught) {
-    if (!live) {
-      loadSample()
-    } else {
-      error.value = errorText(caught)
-    }
+    if (request === listRequest) error.value = errorText(caught)
   } finally {
-    loading.value = false
+    if (request === listRequest) loading.value = false
   }
 }
 
 async function open(row: any) {
+  if (!forAccount([row]).length) return
+  const request = ++detailRequest
   showDetail.value = true
-  try {
-    if (!live) {
-      const found = sampleCampaigns.find((c) => c.name === row.name)
-      selected.value = found || row
-      return
-    }
-    selected.value = await getCampaign(row.name)
-  } catch (caught) {
-    selected.value = row
-  }
+  selected.value = row
+  if (!live) return
+  const detail = await getCampaign(row.name).catch(() => row)
+  if (request === detailRequest && forAccount([detail]).length) selected.value = detail
 }
 
 async function run(name: string) {
@@ -794,7 +794,22 @@ onMounted(() => {
 
 watch(
   () => desk.account.value,
-  () => void load(),
+  () => {
+    detailRequest++
+    rows.value = []
+    utmCampaigns.value = []
+    bulkRows.value = []
+    profiles.value = []
+    recipientLists.value = []
+    selected.value = null
+    selectedCampaign.value = null
+    showDetail.value = false
+    editorOpen.value = false
+    campaignEditorOpen.value = false
+    confirmRunOpen.value = false
+    void load()
+  },
+  { flush: 'sync' },
 )
 </script>
 

@@ -1,6 +1,6 @@
 <script setup lang="ts">
 import { computed, nextTick, onMounted, onUnmounted, ref, watch } from 'vue'
-import { useRoute } from 'vue-router'
+import { useRoute, useRouter } from 'vue-router'
 import { Button, Dialog, Dropdown, FormControl, Select, TextInput, call, toast } from 'frappe-ui'
 import { MessageInput, MessageList } from '@whatsapp/ui/components/Messages'
 import type { ReactPayload, WhatsAppMessage } from '@whatsapp/ui/components/Messages'
@@ -35,56 +35,39 @@ import {
 } from '@/services/catalogApi'
 import { fetchDirectoryAccess, saveDirectoryProfile } from '@/services/directoryApi'
 import { bootDirectoryAccess } from '@/utils/directoryAccess'
-import { threadAccountAllowed } from '@/utils/deskCache'
 import { initialCreateAccount, labelForAccount } from '@/utils/accountSelection'
 import { sessionUser as readSessionUser, userLabel } from '@/utils/frappeSession'
 import type { Conversation, ConversationNote, Template } from '@/types'
 
 const desk = useDesk()
 const route = useRoute()
+const router = useRouter()
 const composer = useDeskComposer()
-const channelFilter = ref<'all' | 'whatsapp' | 'web_widget'>('all')
-const channelIdFilter = ref<string>('')
-watch(
-  () => [route.query.channel, route.query.id],
-  ([ch, id]) => {
-    const chStr = String(ch || '')
-    channelFilter.value = chStr === 'whatsapp' || chStr === 'web_widget' ? chStr : 'all'
-    channelIdFilter.value = String(id || '')
-  },
-  { immediate: true },
-)
-const channelFilterOptions = computed(() => [
-  {
-    label: 'All Channels',
-    icon: channelFilter.value === 'all' ? 'lucide-check' : 'lucide-inbox',
-    onClick: () => {
-      channelFilter.value = 'all'
-      channelIdFilter.value = ''
-    },
-  },
+const channelFilter = computed(() => route.query.channel === 'web_widget' ? 'web_widget' : 'whatsapp')
+const channelIdFilter = computed(() => channelFilter.value === 'web_widget' ? String(route.query.id || '') : '')
+const channelFilterOptions = [
   {
     label: 'WhatsApp',
-    icon: channelFilter.value === 'whatsapp' ? 'lucide-check' : 'lucide-message-circle',
-    onClick: () => {
-      channelFilter.value = 'whatsapp'
-      channelIdFilter.value = ''
-    },
+    icon: 'lucide-message-circle',
+    onClick: () => void router.push({ path: '/conversations' }),
   },
   {
     label: 'Website Live Chat',
-    icon: channelFilter.value === 'web_widget' ? 'lucide-check' : 'lucide-globe',
-    onClick: () => {
-      channelFilter.value = 'web_widget'
-      channelIdFilter.value = ''
-    },
+    icon: 'lucide-globe',
+    onClick: () => void router.push({ path: '/conversations', query: { channel: 'web_widget' } }),
   },
-])
-const channelFilterLabel = computed(() => {
-  if (channelFilter.value === 'whatsapp') return 'WhatsApp'
-  if (channelFilter.value === 'web_widget') return 'Web'
-  return undefined
-})
+]
+const channelFilterLabel = computed(() => channelFilter.value === 'whatsapp' ? 'WhatsApp' : 'Web')
+watch(
+  () => [route.query.channel, route.query.id],
+  ([channel, id]) => {
+    if (channel !== 'whatsapp' || typeof id !== 'string' || !id) return
+    void desk.setAccount(id)
+    const { id: _id, ...query } = route.query
+    void router.replace({ query })
+  },
+  { immediate: true },
+)
 const selectedWebConv = ref<string | null>(null)
 const webConversations = ref<any[]>([])
 const query = ref('')
@@ -188,13 +171,20 @@ const sessionUser = readSessionUser()
 const now = ref(Date.now())
 let clock = 0
 onMounted(() => {
-  void loadWebConversations()
   onDeskEvent('nudg_inbox', (payload: any) => {
-    if (payload?.channel === 'web_widget') void loadWebConversations()
+    if (payload?.channel !== 'web_widget') return
+    if (payload?.conversation && payload?.unread_count === 0) {
+      webConversations.value = webConversations.value.map((w) =>
+        w.name === payload.conversation ? { ...w, unread_count: 0 } : w,
+      )
+      window.dispatchEvent(new CustomEvent('nudg:channels-updated'))
+      return
+    }
+    if (channelFilter.value === 'web_widget') void loadWebConversations()
   })
   clock = window.setInterval(() => {
     now.value = Date.now()
-    void loadWebConversations()
+    if (channelFilter.value === 'web_widget') void loadWebConversations()
   }, 15000)
   if (window.csrf_token) {
     void fetchDirectoryAccess()
@@ -205,14 +195,23 @@ onMounted(() => {
         /* keep the boot permissions */
       })
   }
-  void listAssignableUsers()
-    .then((rows) => {
-      filterUsers.value = Array.isArray(rows) ? rows : []
-    })
-    .catch(() => {
-      filterUsers.value = []
-    })
 })
+watch(() => [channelFilter.value, desk.account.value] as const, async ([channel, account]) => {
+  filterUsers.value = []
+  if (channel !== 'whatsapp') return
+  const rows = await listAssignableUsers('', account || undefined).catch(() => [])
+  if (channelFilter.value === 'whatsapp' && desk.account.value === account) filterUsers.value = rows
+}, { immediate: true })
+
+watch(() => [channelFilter.value, channelIdFilter.value] as const, ([channel]) => {
+  selectedWebConv.value = null
+  if (channel === 'web_widget') {
+    void desk.openProfile(null)
+    void loadWebConversations()
+  } else {
+    webConversations.value = []
+  }
+}, { immediate: true })
 onUnmounted(() => {
   window.clearInterval(clock)
   document.removeEventListener('pointerdown', onQuickReplyPointerDown, true)
@@ -296,7 +295,11 @@ function unreadCount(row: Conversation) {
 
 async function loadWebConversations() {
   try {
-    webConversations.value = (await call('nudg.widget_api.list_widget_conversations', { status: 'all' })) || []
+    const inbox = channelIdFilter.value
+    const rows = await call<any[]>('nudg.widget_api.list_widget_conversations', {
+      status: 'all', inbox: inbox || undefined,
+    })
+    if (channelFilter.value === 'web_widget' && channelIdFilter.value === inbox) webConversations.value = rows || []
   } catch {
     webConversations.value = []
   }
@@ -332,23 +335,7 @@ const allRows = computed(() => {
     inbox_label: w.inbox_name || 'Website Live Chat',
   }) as unknown as Conversation)
 
-  const selectedAcc = channelFilter.value === 'whatsapp' && channelIdFilter.value
-    ? channelIdFilter.value
-    : ''
-  const filteredWa = selectedAcc
-    ? waRows.filter((row) => row.profile.whatsapp_account === selectedAcc)
-    : waRows
-
-  const filteredWeb = channelIdFilter.value && channelFilter.value === 'web_widget'
-    ? webRows.filter((row) => row.profile.name === `web:${row.profile.name.slice(4)}` && webConversations.value.some((w) => `web:${w.name}` === row.profile.name && w.inbox === channelIdFilter.value))
-    : webRows
-
-  const merged =
-    channelFilter.value === 'whatsapp'
-      ? filteredWa
-      : channelFilter.value === 'web_widget'
-        ? filteredWeb
-        : [...filteredWa, ...filteredWeb]
+  const merged = channelFilter.value === 'whatsapp' ? waRows : webRows
 
   merged.sort((a, b) => (b.preview?.creation || '').localeCompare(a.preview?.creation || ''))
   return merged
@@ -381,11 +368,7 @@ const currentAssignment = computed(() => {
   return desk.inbox.value?.conversations.find((row) => row.profile.name === name)?.assignment || null
 })
 
-const current = computed(() => {
-  const thread = desk.thread.value
-  if (!threadAccountAllowed(thread?.profile?.whatsapp_account, desk.inbox.value?.accounts)) return null
-  return thread
-})
+const current = computed(() => channelFilter.value === 'whatsapp' ? desk.thread.value : null)
 const windowState = computed(() => {
   const messages = current.value?.messages
   if (!messages) return null
@@ -442,8 +425,15 @@ watch(
 
 function open(row: Conversation) {
   if (row.profile.name.startsWith('web:')) {
-    selectedWebConv.value = row.profile.name.slice(4)
-    desk.profile.value = ''
+    const convName = row.profile.name.slice(4)
+    selectedWebConv.value = convName
+    webConversations.value = webConversations.value.map((w) =>
+      w.name === convName ? { ...w, unread_count: 0 } : w,
+    )
+    if (row.unread_count) {
+      window.dispatchEvent(new CustomEvent('nudg:channels-updated'))
+    }
+    void desk.openProfile(null)
     return
   }
   selectedWebConv.value = null
@@ -538,7 +528,9 @@ async function ensureQuickReplies() {
   if (quickLoading.value || quickReplies.value.length) return
   quickLoading.value = true
   try {
-    quickReplies.value = await listQuickReplies(desk.account.value || undefined)
+    const account = current.value?.profile.whatsapp_account || desk.account.value
+    const rows = await listQuickReplies(account || undefined)
+    if (account === (current.value?.profile.whatsapp_account || desk.account.value)) quickReplies.value = rows
   } catch (caught) {
     toast.error(errorText(caught))
   } finally {
@@ -561,9 +553,14 @@ watch(pickerOpen, (open) => {
 })
 
 watch(
-  () => desk.account.value,
+  () => [desk.account.value, current.value?.profile.whatsapp_account],
   () => {
     quickReplies.value = []
+    picked.value = null
+    newProfileOpen.value = false
+    catalogOpen.value = false
+    catalogItems.value = []
+    closePicker()
   },
 )
 
@@ -629,13 +626,18 @@ async function onHandoffResumed() {
 }
 
 async function openCatalog() {
+  const profile = current.value?.profile
+  if (!profile?.whatsapp_account) return
+  catalogItems.value = []
   catalogOpen.value = true
   catalogQuery.value = ''
   catalogError.value = ''
   catalogLoading.value = true
   try {
-    catalogItems.value = await listCatalogItems()
+    const rows = await listCatalogItems(undefined, 'Active', profile.whatsapp_account)
+    if (current.value?.profile.name === profile.name) catalogItems.value = rows
   } catch (caught) {
+    if (current.value?.profile.name !== profile.name) return
     catalogError.value = errorText(caught, 'Could not load catalog products.')
     toast.error(catalogError.value)
   } finally {
@@ -666,7 +668,7 @@ const filteredCatalogItems = computed(() => {
   const account = currentAccount.value || current.value?.profile?.whatsapp_account
   let rows = catalogItems.value
   if (account) {
-    rows = rows.filter((item) => !item.whatsapp_account || item.whatsapp_account === account)
+    rows = rows.filter((item) => item.whatsapp_account === account)
   }
   if (!catalogQuery.value.trim()) return rows
   const term = catalogQuery.value.toLowerCase()
@@ -786,7 +788,7 @@ function toggleChatSearch() {
 }
 
 function isCompact() {
-  return window.matchMedia('(max-width: 1279px)').matches
+  return window.matchMedia('(max-width: 767px)').matches
 }
 
 function openContact() {
@@ -843,15 +845,14 @@ async function retryMessage(message: WhatsAppMessage) {
           <Dropdown :options="channelFilterOptions">
             <Button
               size="sm"
-              :variant="channelFilter === 'all' ? 'ghost' : 'subtle'"
-              :theme="channelFilter === 'all' ? 'gray' : 'green'"
+              variant="subtle"
               icon-left="lucide-list-filter"
               :label="channelFilterLabel"
               title="Filter by channel"
             />
           </Dropdown>
           <Button
-            v-if="canCreateProfile"
+            v-if="channelFilter === 'whatsapp' && canCreateProfile"
             size="sm"
             variant="solid"
             theme="green"
@@ -1151,7 +1152,7 @@ async function retryMessage(message: WhatsAppMessage) {
 
       <aside
         v-if="current && contactOpen"
-        class="inbox-rail inbox-rail-open relative hidden h-auto min-h-0 flex-col self-stretch border-l border-wa bg-surface-base xl:flex"
+        class="inbox-rail inbox-rail-open relative hidden h-auto min-h-0 flex-col self-stretch border-l border-wa bg-surface-base md:flex"
       >
         <div class="flex h-14 shrink-0 items-center gap-2 border-b border-wa px-2">
           <button
@@ -1176,7 +1177,7 @@ async function retryMessage(message: WhatsAppMessage) {
       </aside>
     </section>
 
-    <div v-if="details && current" class="fixed inset-0 z-50 xl:hidden">
+    <div v-if="details && current" class="fixed inset-0 z-50 md:hidden">
       <button type="button" class="absolute inset-0 bg-black/40" aria-label="Close contact info" @click="details = false" />
       <aside class="absolute inset-x-0 bottom-0 flex max-h-[min(70dvh,32rem)] w-full flex-col overflow-hidden rounded-t-2xl bg-surface-base pb-[env(safe-area-inset-bottom)] shadow-xl">
         <div class="flex h-11 shrink-0 items-center justify-between border-b border-wa px-3">

@@ -115,14 +115,7 @@ def get_user_wa_accounts(user: str | None = None) -> list[str]:
 	if user in ("Guest", None):
 		return []
 
-	cache_key = f"nudg:wa-accounts:{user}"
-	cached = cache_get(cache_key)
-	if isinstance(cached, list):
-		return list(cached)
-
-	accounts = _query_user_wa_accounts(user)
-	cache_set(cache_key, accounts, 120)
-	return accounts
+	return _query_user_wa_accounts(user)
 
 
 def _query_user_wa_accounts(user: str) -> list[str]:
@@ -146,19 +139,6 @@ def _query_user_wa_accounts(user: str) -> list[str]:
 	for acc in accounts or []:
 		if acc and frappe.db.exists("WA Account", acc):
 			valid.append(acc)
-
-	# If the user has no explicit user permission yet, but is creator/owner of accounts
-	if not valid:
-		owned = frappe.get_all(
-			"WA Account",
-			filters={"owner": user},
-			pluck="name",
-		)
-		for acc in owned or []:
-			if not isinstance(acc, str) or not acc.strip():
-				continue
-			if ensure_account_user_permission(acc, user):
-				valid.append(acc)
 
 	return valid
 
@@ -324,10 +304,6 @@ def is_account_manager(account: str, user: str | None = None) -> bool:
 	if not account or not frappe.db.exists("WA Account", account):
 		return False
 
-	owner = frappe.db.get_value("WA Account", account, "owner")
-	if owner and owner == user:
-		return True
-
 	if "WhatsApp Manager" in roles:
 		return account in get_user_wa_accounts(user)
 
@@ -440,6 +416,81 @@ def get_tenant_conversation_query(user: str | None = None) -> str:
 	return _account_query_for("WA Profile", "whatsapp_account", user)
 
 
+def lock_profile_identity(doc: Any, method=None) -> None:
+	"""Keep a conversation's existing messages and consent on the original account and phone."""
+	previous = doc.get_doc_before_save()
+	if doc.get("consent_status") not in (None, "", "Pending") and not previous:
+		frappe.throw(_("Record WhatsApp consent using the contact consent action."), frappe.PermissionError)
+	if not previous:
+		return
+	if any(previous.get(field) != doc.get(field) for field in (
+		"consent_status", "consent_reason", "consent_recorded_at"
+	)):
+		frappe.throw(_("Record WhatsApp consent using the contact consent action."), frappe.PermissionError)
+	if previous.get("whatsapp_account") != doc.get("whatsapp_account"):
+		frappe.throw(_("A WhatsApp conversation cannot be moved to another account."), frappe.PermissionError)
+	if previous.get("phone_number") != doc.get("phone_number") and (
+		previous.get("consent_status") not in (None, "", "Pending")
+		or frappe.db.exists("WA Message", {"to": doc.name})
+	):
+		frappe.throw(_("Create a separate contact for the new phone number."))
+
+
+def get_tenant_message_query(user: str | None = None) -> str:
+	"""Scope message reads by the recipient profile, including legacy messages."""
+	scope = _account_query_for("WA Profile", user=user)
+	if scope in ("", "1=0"):
+		return scope
+	return (
+		"exists (select 1 from `tabWA Profile` where `tabWA Profile`.name = `tabWA Message`.`to` "
+		f"and {scope} and (coalesce(`tabWA Message`.whatsapp_account, '') = '' "
+		"or `tabWA Message`.whatsapp_account = `tabWA Profile`.whatsapp_account))"
+	)
+
+
+def has_message_permission(doc: Any, ptype: str = "read", user: str | None = None) -> bool:
+	"""Check the same profile/account boundary used by the message list."""
+	user = user or frappe.session.user
+	if user == "Administrator" or "System Manager" in _get_roles(user):
+		return True
+	account = frappe.db.get_value("WA Profile", doc.get("to"), "whatsapp_account") if doc.get("to") else None
+	return bool(
+		account
+		and (not doc.get("whatsapp_account") or doc.get("whatsapp_account") == account)
+		and account in get_user_wa_accounts(user)
+	)
+
+
+def publish_account_event(
+	account: str | None, event: str, payload: dict, *, after_commit: bool = True
+) -> None:
+	"""Send WhatsApp events only to users who may read the account's profiles."""
+	if not account:
+		return
+	# Resolve recipients after commit so a permission change in this transaction takes effect first.
+	def publish() -> None:
+		try:
+			users = set(frappe.get_all(
+				"User Permission", filters={"allow": "WA Account", "for_value": account}, pluck="user"
+			))
+			users.update(frappe.get_all(
+				"Has Role", filters={"parenttype": "User", "role": "System Manager"}, pluck="parent"
+			))
+			users.add("Administrator")
+			for user in frappe.get_all("User", filters={
+				"name": ["in", sorted(users - {"Guest"})], "enabled": 1, "user_type": "System User"
+			}, pluck="name"):
+				if account in get_user_wa_accounts(user) and frappe.has_permission("WA Profile", "read", user=user):
+					frappe.publish_realtime(event, payload, user=user)
+		except Exception:
+			frappe.log_error(title="Nudg WhatsApp realtime", message=frappe.get_traceback())
+
+	if after_commit:
+		frappe.db.after_commit.add(publish)
+	else:
+		publish()
+
+
 def get_tenant_campaign_query(user: str | None = None) -> str:
 	user = user or getattr(getattr(frappe, "session", None), "user", None) or "Guest"
 	if user in ("Guest", None):
@@ -487,15 +538,8 @@ def get_tenant_template_query(user: str | None = None) -> str:
 	return _account_query_for("WA Template", "whatsapp_account", user)
 
 
-def _optional_account_query(doctype: str, user: str | None = None) -> str:
-	"""Account filter that still shows rows with no account, such as a shared recipient list."""
-	base = _account_query_for(doctype, "whatsapp_account", user)
-	if not base or base == "1=0":
-		return base
-	return (
-		f"({base} OR `tab{doctype}`.whatsapp_account IS NULL "
-		f"OR `tab{doctype}`.whatsapp_account = '')"
-	)
+def get_tenant_flow_query(user: str | None = None) -> str:
+	return _account_query_for("WA Flow", user=user)
 
 
 def get_tenant_bulk_query(user: str | None = None) -> str:
@@ -507,7 +551,7 @@ def get_tenant_whatsapp_campaign_query(user: str | None = None) -> str:
 
 
 def get_tenant_recipient_list_query(user: str | None = None) -> str:
-	return _optional_account_query("WA Recipient List", user)
+	return _account_query_for("WA Recipient List", user=user)
 
 
 def get_tenant_chatbot_query(user: str | None = None) -> str:
@@ -527,7 +571,7 @@ def get_tenant_session_query(user: str | None = None) -> str:
 
 
 def get_tenant_transfer_query(user: str | None = None) -> str:
-	return _optional_account_query("WA Agent Transfer", user)
+	return _account_query_for("WA Agent Transfer", user=user)
 
 
 # -----------------------------------------------------------------------------
@@ -545,7 +589,7 @@ def has_tenant_permission(doc: Any, ptype: str = "read", user: str | None = None
 
 	doc_acc = getattr(doc, "whatsapp_account", None) or getattr(doc, "wa_account", None) or getattr(doc, "channel", None)
 	if not doc_acc:
-		return True
+		return doc.doctype in {"UTM Campaign", "WA Quick Reply"}
 
 	return doc_acc in get_user_wa_accounts(user)
 
@@ -583,6 +627,7 @@ def get_user_nudg_inboxes(user: str | None = None) -> list[str]:
 
 def on_nudg_inbox_change(doc=None, method=None) -> None:
 	cache_delete_prefix("nudg:inboxes")
+	cache_delete_prefix("nudg:widget:token")
 
 
 def get_tenant_inbox_query(user: str | None = None) -> str:

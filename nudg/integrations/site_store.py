@@ -17,6 +17,8 @@ from frappe.utils import now_datetime
 
 from nudg.integrations.erpnext.client import ERPNextClientError
 from nudg.integrations.erpnext.service import _client_for_site, _load_site
+from nudg.integrations.whatsapp.scoped_api import send_message as send_message
+from nudg.integrations.whatsapp.scoped_api import send_template_message as send_template_message
 
 _MESSAGE_FIELDS = [
 	"name",
@@ -130,79 +132,9 @@ def ingest(payload: dict) -> None:
 			account = account_for_phone(phone_id)
 			if field == "messages" and account and _client_delivery(account) and _deliver_remote(account, value):
 				continue
-			apply_local_webhook(field, value)
+			apply_local_webhook(field, value, str(entry.get("id") or ""))
 			if field == "messages" and account and _client_delivery(account):
 				_remember_statuses(account, value)
-
-
-@frappe.whitelist()
-def send_message(
-	to: str,
-	message: str = "",
-	attach: str | None = None,
-	content_type: str = "text",
-	reply_to: str | None = None,
-	reference_doctype: str | None = None,
-	reference_docname: str | None = None,
-) -> str:
-	"""Store a connected account's outgoing text on that account's site.
-
-	A local account, and any message with a file, keeps the official send.
-	That path still writes the official WhatsApp log.
-	"""
-	target = _desk_target(to)
-	if target and stores_remotely(target["account"]) and not attach:
-		name = send_text(target["phone"], target["account"], message or "") or ""
-		_notify_outgoing(target["profile"], target["account"], message or "", name)
-		return name
-	from whatsapp.whatsapp.api.messages import send_message as official_send_message
-
-	return official_send_message(
-		to=to,
-		message=message,
-		attach=attach,
-		content_type=content_type,
-		reply_to=reply_to,
-		reference_doctype=reference_doctype,
-		reference_docname=reference_docname,
-	)
-
-
-@frappe.whitelist()
-def send_template_message(
-	template: str,
-	to: str,
-	reference_doctype: str | None = None,
-	reference_docname: str | None = None,
-) -> str:
-	"""Store a connected account's template send on that account's site."""
-	target = _desk_target(to)
-	if target and stores_remotely(target["account"]):
-		name = send_template(target["phone"], target["account"], template, None) or ""
-		_notify_outgoing(target["profile"], target["account"], f"Template {template}", name)
-		return name
-	from whatsapp.whatsapp.api.messages import send_template as official_send_template
-
-	return official_send_template(
-		template=template,
-		to=to,
-		reference_doctype=reference_doctype,
-		reference_docname=reference_docname,
-	)
-
-
-def _desk_target(to: str) -> dict | None:
-	"""The local profile the inbox addressed, when it belongs to one account."""
-	if not isinstance(to, str) or not to or not frappe.db.exists("WA Profile", to):
-		return None
-	row = frappe.db.get_value("WA Profile", to, ["name", "whatsapp_account", "phone_number"], as_dict=True)
-	if not isinstance(row, dict):
-		return None
-	account = row.get("whatsapp_account")
-	phone = row.get("phone_number")
-	if not isinstance(account, str) or not isinstance(phone, str) or not phone:
-		return None
-	return {"profile": row.get("name"), "account": account, "phone": phone}
 
 
 def _notify_outgoing(profile: str | None, account: str, message: str, name: str) -> None:

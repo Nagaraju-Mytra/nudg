@@ -54,12 +54,12 @@ class TestTenantIsolation(unittest.TestCase):
 		     patch("nudg.security.get_user_wa_accounts", return_value=["ACC-ALPHA"]):
 			self.assertFalse(has_tenant_permission(doc, user="agent_a@example.com"))
 
-	def test_has_tenant_permission_allows_unassigned_document(self):
-		"""Documents without account restriction (global/unassigned) are accessible."""
+	def test_has_tenant_permission_rejects_an_unassigned_profile(self):
+		"""WhatsApp profiles without an account are hidden from agents."""
 		doc = frappe._dict({"doctype": "WA Profile", "whatsapp_account": None})
 		with patch("nudg.security._get_roles", return_value=["WhatsApp User"]), \
 		     patch("nudg.security.get_user_wa_accounts", return_value=["ACC-ALPHA"]):
-			self.assertTrue(has_tenant_permission(doc, user="agent_a@example.com"))
+			self.assertFalse(has_tenant_permission(doc, user="agent_a@example.com"))
 
 	def test_tenant_conversation_query_filters_by_allowed_accounts(self):
 		"""Query builder produces SQL condition restricting to user accounts."""

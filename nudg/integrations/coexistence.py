@@ -142,16 +142,12 @@ def consume(payload: dict | None) -> None:
 	"""Store Business-app webhooks. Unknown fields are left for the message handler."""
 	if not isinstance(payload, dict):
 		return
-	try:
-		for entry in payload.get("entry") or []:
-			if not isinstance(entry, dict):
-				continue
-			for change in entry.get("changes") or []:
-				if not isinstance(change, dict):
-					continue
+	for entry in payload.get("entry") or []:
+		if not isinstance(entry, dict):
+			continue
+		for change in entry.get("changes") or []:
+			if isinstance(change, dict):
 				_consume_change(str(entry.get("id") or ""), change)
-	except Exception:
-		frappe.log_error(title="WhatsApp Business app sync")
 
 
 def _consume_change(waba_id: str, change: dict) -> None:

@@ -1,7 +1,7 @@
-"""Read-only adapter for the official frappe/whatsapp app (v1.2.0).
+"""Bridge to the official Frappe WhatsApp app.
 
-This is the only module that may import ``whatsapp.*``. Imports are inside
-functions so Nudg still loads when that app is absent.
+External imports stay inside functions so the Nudg module can load independently.
+The account-scoped desk endpoints live in scoped_api.py.
 
 Exposes installation status, ``get_messages``, ``send_message``, and
 ``send_template``. Catalog Meta sync lives in ``catalog_adapter``.
@@ -71,14 +71,10 @@ def get_integration_status() -> dict:
 
 
 def get_messages(references: str) -> list:
-	"""Return official ``get_messages`` for a JSON list of reference pairs.
+	"""Return messages checked against both reference and account permissions."""
+	from nudg.integrations.whatsapp.scoped_api import get_reference_messages
 
-	Behavior matches a direct call. Callers that need a list when the
-	official function returns nothing should keep their own ``or []``.
-	"""
-	from whatsapp.whatsapp.api.messages import get_messages as official_get_messages
-
-	return official_get_messages(references)
+	return get_reference_messages(references)
 
 
 def profile_on_account(to: str, account: str | None) -> str:
@@ -123,6 +119,7 @@ def send_message(
 		reply_to=reply_to,
 		reference_doctype=reference_doctype,
 		reference_docname=reference_docname,
+		account=account,
 	)
 
 
@@ -168,16 +165,16 @@ def send_template(
 	to = profile_on_account(to, account)
 	if components:
 		from whatsapp.whatsapp.api.messages import (
-			_resolve_to_profile,
+			_resolve_conversation,
 			_submit,
 			_validate_send_scope,
+			_validate_template_account,
 			_validate_template_is_approved,
 		)
 		_validate_send_scope(reference_doctype, reference_docname)
 		_validate_template_is_approved(template)
-		profile_name = _resolve_to_profile(to, create_if_missing=True)
-		if not profile_name:
-			frappe.throw(_("Could not resolve recipient '{0}' to a WhatsApp Profile.").format(to))
+		profile_name = _resolve_conversation(to, reference_doctype, reference_docname, account)
+		_validate_template_account(template, profile_name)
 
 		body_params = {}
 		for comp in components:
@@ -206,6 +203,7 @@ def send_template(
 		to=to,
 		reference_doctype=reference_doctype,
 		reference_docname=reference_docname,
+		account=account,
 	)
 
 
@@ -264,7 +262,52 @@ def deliver_template(account: str, to_phone: str, template: str, body_parameters
 	)
 
 
-def apply_local_webhook(field: str | None, value: dict) -> None:
+def handle_webhook():
+	from whatsapp.whatsapp.webhook import handler
+
+	return handler()
+
+
+def normalize_phone_number(phone: str) -> str:
+	from whatsapp.whatsapp.doctype.wa_profile.wa_profile import normalize_phone
+
+	return normalize_phone(phone)
+
+
+def normalize_template_name(label: str) -> str:
+	from whatsapp.whatsapp.doctype.wa_template.wa_template import normalize_string
+
+	return normalize_string(label)
+
+
+def sync_account_templates(account: str) -> dict:
+	from whatsapp.whatsapp.doctype.wa_template.wa_template import sync_from_account
+
+	return sync_from_account(account)
+
+
+def send_local_buttons(phone: str, account: str, message: str, rows: list[dict]) -> str | None:
+	from whatsapp.whatsapp.api.messages import _submit
+
+	profile = ensure_local_profile(phone, account)
+	if not profile:
+		return None
+	doc = frappe.new_doc("WA Message")
+	doc.update({
+		"to": profile,
+		"message": message or "Choose an option",
+		"whatsapp_account": account,
+		"direction": "Outgoing",
+	})
+	for row in rows[:3]:
+		doc.append("interactive_buttons", row)
+	doc.flags.ignore_chatbot = True
+	doc.insert(ignore_permissions=True)
+	_submit(doc, f"Failed to send chatbot buttons to {profile}")
+	return doc.name
+
+
+def apply_local_webhook(field: str | None, value: dict, waba_id: str) -> None:
 	"""Official handler for one webhook change that belongs on this site's database."""
 	if field == "messages":
 		from whatsapp.whatsapp.webhook import _handle_messages
@@ -274,6 +317,11 @@ def apply_local_webhook(field: str | None, value: dict) -> None:
 		from whatsapp.whatsapp.webhook import _handle_template_status
 
 		_handle_template_status(value)
+
+	elif field == "flows":
+		from whatsapp.whatsapp.webhook import handle_flow_event
+
+		handle_flow_event(waba_id, value)
 
 
 def _deliver(account: str, payload: dict) -> str:
@@ -360,6 +408,8 @@ def _default_account() -> str | None:
 def _active_account_count() -> int | None:
 	if not _can_read("WA Account"):
 		return None
+	if not frappe.db.has_column("WA Account", "disabled"):
+		return len(frappe.get_all("WA Account", filters={"status": "Active"}, pluck="name") or [])
 	try:
 		from whatsapp.whatsapp.doctype.wa_template.wa_template import get_active_accounts
 	except ImportError:
@@ -368,6 +418,8 @@ def _active_account_count() -> int | None:
 		accounts = get_active_accounts()
 	except frappe.PermissionError:
 		return None
+	except Exception:
+		return len(frappe.get_all("WA Account", filters={"status": "Active"}, pluck="name") or [])
 	return len(accounts or [])
 
 

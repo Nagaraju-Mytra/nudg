@@ -223,7 +223,7 @@ const accountOptions = computed(() => accountSelectOptions(desk.inbox.value?.acc
 function forAccount<T extends { whatsapp_account?: string }>(rows: T[]): T[] {
   const account = currentAccount.value
   if (!account) return rows
-  return rows.filter((row) => !row.whatsapp_account || row.whatsapp_account === account)
+  return rows.filter((row) => row.whatsapp_account === account)
 }
 
 function startCatalog(existing?: any) {
@@ -453,7 +453,12 @@ function loadSample() {
   items.value = selectedCatalogName.value ? sampleItemsByCatalog[selectedCatalogName.value] || [] : []
 }
 
+let catalogRequest = 0
+let itemRequest = 0
+
 async function load() {
+  const request = ++catalogRequest
+  const account = currentAccount.value
   loading.value = true
   error.value = null
   const isLive = Boolean(window.csrf_token)
@@ -462,8 +467,9 @@ async function load() {
       loadSample()
       return
     }
-    const result = await listCatalogs(currentAccount.value || undefined)
-    catalogs.value = result || []
+    const result = await listCatalogs(account || undefined)
+    if (request !== catalogRequest) return
+    catalogs.value = forAccount(result || [])
     ensureSelection()
     if (selectedCatalogName.value) {
       await open(selectedCatalogName.value)
@@ -471,27 +477,33 @@ async function load() {
       items.value = []
     }
   } catch (caught) {
+    if (request !== catalogRequest) return
     if (!isLive) {
       loadSample()
     } else {
       error.value = errorText(caught)
     }
   } finally {
-    loading.value = false
+    if (request === catalogRequest) loading.value = false
   }
 }
 
 async function open(name: string) {
+  const catalog = catalogs.value.find((row) => row.name === name)
+  if (!catalog || !forAccount([catalog]).length) return
+  const request = ++itemRequest
   selectedCatalogName.value = name
+  items.value = []
   const isLive = Boolean(window.csrf_token)
   try {
     if (!isLive) {
       items.value = sampleItemsByCatalog[name] || []
       return
     }
-    const result = await listCatalogItems(name, '')
-    items.value = result || []
+    const result = await listCatalogItems(name, '', catalog.whatsapp_account)
+    if (request === itemRequest) items.value = forAccount(result || [])
   } catch (caught) {
+    if (request !== itemRequest) return
     if (!isLive) {
       items.value = sampleItemsByCatalog[name] || []
     } else {
@@ -679,7 +691,16 @@ onMounted(() => {
 
 watch(
   () => desk.account.value,
-  () => void load(),
+  () => {
+    itemRequest++
+    catalogs.value = []
+    items.value = []
+    selectedCatalogName.value = null
+    catalogEditorOpen.value = false
+    itemEditorOpen.value = false
+    void load()
+  },
+  { flush: 'sync' },
 )
 </script>
 

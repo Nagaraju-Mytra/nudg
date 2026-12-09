@@ -178,6 +178,8 @@ def complete_signup(
 	if messaging_account_id and not messaging_account_id.isdigit():
 		messaging_account_id = ""
 
+	_assert_existing_account_manager(phone_number_id)
+
 	from nudg.integrations.coexistence import on_business_app, start_sync
 
 	phone_mode = _phone_mode(phone_number_id, token, version)
@@ -830,10 +832,14 @@ def diagnose_connection(
 		"override_callback_uri": "",
 		"other_subscribed_apps": [],
 		"webhook_verify_configured": True,
+		"webhook_signature_configured": False,
 	}
 
 	try:
 		if frappe.db.exists("DocType", "WA Settings"):
+			checks["webhook_signature_configured"] = bool(
+				frappe.db.get_single_value("WA Settings", "webhook_secret")
+			)
 			verify_token = frappe.db.get_single_value("WA Settings", "webhook_verify_token")
 			if not verify_token:
 				checks["webhook_verify_configured"] = False
@@ -849,6 +855,15 @@ def diagnose_connection(
 				)
 	except Exception:
 		pass
+	if not checks["webhook_signature_configured"]:
+		issues.append({
+			"step": "local_webhook_signature",
+			"severity": "error",
+			"code": None,
+			"title": _("Meta webhook signature verification is unavailable"),
+			"detail": _("This site needs the Meta App Secret to accept inbound WhatsApp events."),
+			"action": _("Set Webhook Secret under Settings → WABA Profile."),
+		})
 
 	if phone_number_id and token:
 		try:
@@ -1134,6 +1149,14 @@ def _secret_changed(doc, fieldname: str) -> bool:
 	return str(incoming) != str(stored)
 
 
+def _assert_existing_account_manager(phone_id: str) -> None:
+	from nudg.security import is_account_manager
+
+	existing = frappe.db.get_value("WA Account", {"phone_id": phone_id}, "name")
+	if existing and not is_account_manager(existing):
+		frappe.throw(_("You do not have permission to reconnect this WhatsApp number."), frappe.PermissionError)
+
+
 def _upsert_account(
 	account_name: str,
 	phone_id: str,
@@ -1151,6 +1174,7 @@ def _upsert_account(
 ) -> str:
 	existing = frappe.db.get_value("WA Account", {"phone_id": phone_id}, "name")
 	if existing:
+		_assert_existing_account_manager(phone_id)
 		doc = frappe.get_doc("WA Account", existing)
 	else:
 		title = account_name

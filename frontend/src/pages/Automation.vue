@@ -104,16 +104,21 @@ function clock(value: string) {
   return (value || '').slice(0, 5)
 }
 
+let automationRequest = 0
+
 async function loadAccount() {
-  if (!account.value) return
+  const request = ++automationRequest
+  const selected = account.value
+  if (!selected) return
   loading.value = true
   error.value = null
   try {
     const [settings, keywordRows, handoff] = await Promise.all([
-      getChatbot(account.value),
-      listChatbotKeywords(account.value),
-      listChatbotHandoffs(account.value),
+      getChatbot(selected),
+      listChatbotKeywords(selected),
+      listChatbotHandoffs(selected),
     ])
+    if (request !== automationRequest) return
     bot.value = {
       enabled: settings.enabled || 0,
       default_response: settings.default_response || '',
@@ -136,9 +141,9 @@ async function loadAccount() {
     transfers.value = handoff?.transfers || []
     sessions.value = handoff?.sessions || []
   } catch (err) {
-    error.value = errorText(err)
+    if (request === automationRequest) error.value = errorText(err)
   } finally {
-    loading.value = false
+    if (request === automationRequest) loading.value = false
   }
 }
 
@@ -238,9 +243,16 @@ function pickAccount() {
   if (!account.value) loading.value = false
 }
 
+const initialBot = { ...bot.value }
 watch(account, () => {
-  if (account.value) loadAccount()
-})
+  automationRequest++
+  keywords.value = []
+  transfers.value = []
+  sessions.value = []
+  bot.value = { ...initialBot }
+  keywordOpen.value = false
+  if (account.value) void loadAccount()
+}, { flush: 'sync' })
 
 watch(accounts, () => {
   pickAccount()
@@ -251,6 +263,7 @@ watch(
   () => {
     pickAccount()
   },
+  { flush: 'sync' },
 )
 
 onMounted(async () => {
@@ -262,11 +275,13 @@ onMounted(async () => {
 <template>
   <DeskPage variant="scroll">
     <template #tabs>
-      <TabButtons v-model="tab" variant="underline" :options="tabOptions" />
-    </template>
-    <template #actions>
-      <div class="w-40 shrink-0">
-        <AccountSelect inline />
+      <div class="flex flex-wrap items-center justify-between gap-3">
+        <div class="min-w-0 flex-1 overflow-x-auto">
+          <TabButtons v-model="tab" variant="underline" :options="tabOptions" />
+        </div>
+        <div class="w-44 shrink-0">
+          <AccountSelect inline />
+        </div>
       </div>
     </template>
 

@@ -4,10 +4,13 @@
 from __future__ import annotations
 
 import unittest
-from datetime import datetime
+from datetime import datetime, timedelta
+from types import SimpleNamespace
+from unittest.mock import patch
 
 from nudg.chatbot.ai_responder import phone_variants
 from nudg.chatbot.keyword_matcher import rule_matches
+from nudg.nudg.doctype.wa_campaign.wa_campaign import WACampaign
 from nudg.services.bulk import clean_mobile
 from nudg.services.campaign_replies import apply_unsubscribe, phone_digits, stop_plan
 from nudg.services.display_titles import bulk_display_title
@@ -71,6 +74,18 @@ class TestChatbotMatching(unittest.TestCase):
 	def test_a_schedule_step_is_not_sent_again_once_a_bulk_message_exists(self):
 		self.assertTrue(should_create_bulk(None))
 		self.assertFalse(should_create_bulk("BULK-WA-2026-00009"))
+
+	def test_midnight_trigger_survives_loading_the_campaign_from_mariadb(self):
+		start = datetime(2026, 11, 1).date()
+		campaign = SimpleNamespace(
+			start_date=start,
+			trigger_time=timedelta(0),
+			get_doc_before_save=lambda: None,
+			_schedule_days=lambda: [0],
+		)
+		with patch("nudg.nudg.doctype.wa_campaign.wa_campaign.today", return_value=start):
+			WACampaign._set_dates(campaign)
+		self.assertEqual(campaign.end_date, start)
 
 	def test_unsubscribed_rows_stay_out_of_the_bulk_message(self):
 		self.assertFalse(recipient_receives_campaign(1, True))

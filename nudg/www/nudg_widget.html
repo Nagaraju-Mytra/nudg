@@ -76,6 +76,9 @@
       var seenOutCount = Number(localStorage.getItem(seenKey) || 0);
       var config = {};
       var currentMessages = [];
+      var lastCreation = "";
+      var pollTimer = null;
+      var pollInFlight = false;
 
       function api(method, args) {
         return fetch("/api/method/nudg.widget_api." + method, {
@@ -157,12 +160,60 @@
         document.getElementById("csatBox").style.display = status === "Resolved" && !csatRating ? "block" : "none";
       }
 
-      function poll() {
-        if (!sessionToken) return;
-        api("get_messages", { website_token: token, session_token: sessionToken })
-          .then(function (res) { renderMessages(res.messages, res.status, res.csat_rating, res.identified); })
-          .catch(function () {});
+      function mergeMessages(incoming) {
+        if (!incoming || !incoming.length) return currentMessages;
+        var byName = {};
+        var merged = [];
+        currentMessages.forEach(function (m) {
+          if (m.name) {
+            byName[m.name] = true;
+            merged.push(m);
+          }
+        });
+        incoming.forEach(function (m) {
+          if (!m.name || !byName[m.name]) {
+            if (m.name) byName[m.name] = true;
+            merged.push(m);
+          }
+          if (m.creation && (!lastCreation || m.creation > lastCreation)) {
+            lastCreation = m.creation;
+          }
+        });
+        return merged;
       }
+
+      function schedulePoll() {
+        if (pollTimer) clearTimeout(pollTimer);
+        if (document.hidden) return;
+        var interval = isWidgetOpen ? 3000 : 15000;
+        pollTimer = setTimeout(function () { poll(false); }, interval);
+      }
+
+      function poll(full) {
+        if (!sessionToken || pollInFlight) return;
+        pollInFlight = true;
+        var args = { website_token: token, session_token: sessionToken };
+        if (!full && lastCreation) args.after = lastCreation;
+        api("get_messages", args)
+          .then(function (res) {
+            var list = full || !lastCreation ? (res.messages || []) : mergeMessages(res.messages);
+            if (full || !lastCreation) {
+              lastCreation = list.length ? (list[list.length - 1].creation || "") : "";
+            }
+            if (full || (res.messages && res.messages.length)) {
+              renderMessages(list, res.status, res.csat_rating, res.identified);
+            }
+          })
+          .catch(function () {})
+          .finally(function () {
+            pollInFlight = false;
+            schedulePoll();
+          });
+      }
+
+      document.addEventListener("visibilitychange", function () {
+        if (!document.hidden) poll(false);
+      });
 
       document.getElementById("closeBtn").addEventListener("click", function () {
         isWidgetOpen = false;
@@ -178,9 +229,11 @@
           window.parent.postMessage({ type: "nudg:unread", count: 0 }, "*");
           var el = document.getElementById("messages");
           el.scrollTop = el.scrollHeight;
+          poll(false);
         }
         if (d.type === "nudg:closed") {
           isWidgetOpen = false;
+          schedulePoll();
         }
         if (d.type === "nudg:setUser" && d.identifier && sessionToken) {
           api("set_user", Object.assign({ website_token: token, session_token: sessionToken, identifier: d.identifier }, d.payload || {}))
@@ -224,7 +277,7 @@
           session_token: sessionToken,
           body: body,
           pre_chat: preChat,
-        }).then(poll);
+        }).then(function () { poll(false); });
       });
 
       var starsEl = document.getElementById("stars");
@@ -252,8 +305,7 @@
         document.getElementById("title").textContent = config.welcome_title || "Support";
         document.getElementById("tagline").textContent = config.welcome_tagline || "";
         window.parent.postMessage({ type: "nudg:theme", color: color }, "*");
-        poll();
-        setInterval(poll, 3000);
+        poll(true);
       });
     })();
   </script>

@@ -73,19 +73,18 @@ export const router = createRouter({
     { path: '/integrations/erpnext', redirect: '/external-sites' },
     { path: '/integrations/catalogs', redirect: '/catalogs' },
     {
-      path: '/integrations/logs',
+      path: '/logs',
       component: LogsView,
       meta: {
         title: 'Logs',
         desk: true,
         manager: true,
-        parent: { label: 'Integrations', to: '/integrations' },
       },
     },
+    { path: '/integrations/logs', redirect: '/logs' },
     { path: '/settings', component: SettingsView, meta: { title: 'Settings', desk: true } },
     { path: '/templates', redirect: '/template-studio' },
     { path: '/accounts', redirect: '/integrations' },
-    { path: '/logs', redirect: '/integrations/logs' },
   ],
 })
 

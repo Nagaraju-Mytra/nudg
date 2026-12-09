@@ -31,7 +31,7 @@ import {
   type DirectoryRecipient,
   type DirectoryRecipientList,
 } from '@/services/directoryApi'
-import { useDesk } from '@/stores/desk'
+import { isManager, useDesk } from '@/stores/desk'
 import { accountArg, defaultWriteAccount } from '@/utils/accountSelection'
 import { bootDirectoryAccess, type DirectoryAccess, type DocAccess } from '@/utils/directoryAccess'
 import DeskEmpty from '@/components/desk/DeskEmpty.vue'
@@ -70,6 +70,9 @@ const importFileName = ref('')
 const importing = ref(false)
 const importResult = ref<DirectoryImportResult | null>(null)
 const confirmDelete = ref(false)
+const consentDecision = ref('')
+const consentSource = ref('')
+const savedConsent = ref('Pending')
 
 const profileForm = ref({
   name: '',
@@ -122,6 +125,9 @@ const accountOptions = computed(() =>
 )
 
 function blankProfile() {
+  consentDecision.value = ''
+  consentSource.value = ''
+  savedConsent.value = 'Pending'
   profileForm.value = {
     name: '',
     profile_name: '',
@@ -142,6 +148,9 @@ function blankList() {
 }
 
 function applyProfile(row: DirectoryProfile) {
+  consentDecision.value = ''
+  consentSource.value = ''
+  savedConsent.value = row.consent_status || 'Pending'
   profileForm.value = {
     name: row.name,
     profile_name: row.profile_name || '',
@@ -186,7 +195,10 @@ async function loadAccess() {
   }
 }
 
+let recordsRequest = 0
+
 async function loadRecords() {
+  const request = ++recordsRequest
   if (!live) {
     loading.value = false
     return
@@ -196,21 +208,25 @@ async function loadRecords() {
     const account = accountArg(desk.account.value)
     if (profileAccess.value.read) {
       const rows = await listDirectoryProfiles(account, query.value.trim())
+      if (request !== recordsRequest) return
       profiles.value = Array.isArray(rows) ? rows : []
     } else {
       profiles.value = []
     }
     if (listAccess.value.read) {
       const rows = await listDirectoryRecipientLists(account, query.value.trim())
+      if (request !== recordsRequest) return
       lists.value = Array.isArray(rows) ? rows : []
     } else {
       lists.value = []
     }
   } catch (caught) {
-    toast.error(errorText(caught))
+    if (request === recordsRequest) toast.error(errorText(caught))
   } finally {
-    loading.value = false
-    loadedOnce.value = true
+    if (request === recordsRequest) {
+      loading.value = false
+      loadedOnce.value = true
+    }
   }
 }
 
@@ -258,7 +274,7 @@ async function selectList(row: DirectoryRecipientList) {
   if (!live) return
   try {
     const full = await getDirectoryRecipientList(row.name)
-    if (full?.name) applyList(full)
+    if (full?.name && selectedName.value === row.name && listDialogOpen.value) applyList(full)
   } catch (caught) {
     toast.error(errorText(caught))
   }
@@ -303,6 +319,8 @@ async function save() {
         phone_number: profileForm.value.phone_number.trim(),
         whatsapp_account: account,
         status: profileForm.value.status,
+        consent_status: consentDecision.value || undefined,
+        consent_source: consentDecision.value ? consentSource.value.trim() : undefined,
       })
       toast.success(saved.created ? 'Contact created.' : 'Contact saved.')
       creating.value = false
@@ -471,8 +489,13 @@ watch(
   () => {
     creating.value = false
     selectedName.value = null
+    profiles.value = []
+    lists.value = []
+    profileDialogOpen.value = false
+    listDialogOpen.value = false
     void loadRecords()
   },
+  { flush: 'sync' },
 )
 
 onMounted(async () => {
@@ -669,7 +692,7 @@ onMounted(async () => {
           type="select"
           label="WhatsApp account"
           :options="accountOptions"
-          :disabled="formLocked || !accountOptions.length"
+          :disabled="formLocked || !creating || !accountOptions.length"
         />
         <FormControl v-model="profileForm.profile_name" type="text" label="Name" placeholder="Contact name" :disabled="formLocked" />
         <FormControl v-model="profileForm.phone_number" type="text" label="Phone number" placeholder="+91…" :disabled="formLocked" />
@@ -680,6 +703,27 @@ onMounted(async () => {
           :options="statusOptions"
           :disabled="formLocked"
         />
+        <p class="text-sm text-ink-gray-7">WhatsApp consent · {{ savedConsent }}</p>
+        <template v-if="isManager && !formLocked">
+          <FormControl
+            v-model="consentDecision"
+            type="select"
+            label="Record consent"
+            :options="[
+              { label: 'Keep current consent', value: '' },
+              { label: 'Opted in', value: 'Opted-In' },
+              { label: 'Opted out', value: 'Opted-Out' },
+            ]"
+          />
+          <FormControl
+            v-if="consentDecision"
+            v-model="consentSource"
+            type="textarea"
+            label="Consent source"
+            placeholder="Where and when the customer gave or withdrew consent"
+            required
+          />
+        </template>
       </form>
       <template #actions>
         <div class="flex w-full items-center justify-between gap-2">

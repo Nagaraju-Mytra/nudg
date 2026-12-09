@@ -65,12 +65,15 @@ class IntegrationTestCatalogSync(IntegrationTestCase):
 		commit = patch.object(frappe.db, "commit")
 		commit.start()
 		self.addCleanup(commit.stop)
+		frappe.db.savepoint("catalog_test")
+		self.addCleanup(frappe.db.rollback, save_point="catalog_test")
 		if not frappe.db.exists("Currency", "INR"):
 			frappe.get_doc({"doctype": "Currency", "currency_name": "INR", "enabled": 1}).insert()
 		self.account = frappe.get_doc(
 			doctype="WA Account",
 			account_name=f"_Test Catalog {self._testMethodName}",
 			status="Active",
+			app="nudg",
 			business_id=WABA,
 			phone_id=PHONE,
 			access_token="test_token",

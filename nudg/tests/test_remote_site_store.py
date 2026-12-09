@@ -134,6 +134,36 @@ class TestRemoteSiteStore(unittest.TestCase):
 		ingest.assert_called_once_with(payload)
 		official.assert_not_called()
 
+	def test_mixed_batch_routes_each_change_by_its_own_phone(self):
+		remote = {"metadata": {"phone_number_id": "100"}, "messages": [{"id": "M1"}]}
+		local = {"metadata": {"phone_number_id": "200"}, "messages": [{"id": "M2"}]}
+		flows = {"flow_id": "123"}
+		payload = {"entry": [{"id": "WABA", "changes": [
+			{"field": "messages", "value": remote},
+			{"field": "messages", "value": local},
+			{"field": "flows", "value": flows},
+		]}]}
+		with patch.object(site_store, "account_for_phone", side_effect=["WA-REMOTE", "WA-LOCAL", None]), \
+			patch.object(site_store, "_client_delivery", side_effect=lambda account: account == "WA-REMOTE"), \
+			patch.object(site_store, "_deliver_remote", return_value=True) as deliver, \
+			patch("nudg.integrations.whatsapp.adapter.apply_local_webhook") as apply:
+			site_store.ingest(payload)
+		deliver.assert_called_once_with("WA-REMOTE", remote)
+		self.assertEqual([call.args for call in apply.call_args_list], [
+			("messages", local, "WABA"), ("flows", flows, "WABA"),
+		])
+
+	def test_cannot_send_from_another_selected_account(self):
+		from nudg.integrations.whatsapp import scoped_api
+
+		with patch("frappe.db.exists", return_value=True), \
+			patch("nudg.api._assert_profile_allowed", return_value="WA-B"), \
+			patch("frappe.throw", side_effect=frappe.PermissionError), \
+			patch.object(site_store, "send_text") as send:
+			with self.assertRaises(frappe.PermissionError):
+				scoped_api._send_target("PROFILE-B", "WA-A", None, None)
+		send.assert_not_called()
+
 	def test_unreachable_client_reads_messages_on_this_site(self):
 		client = _Client()
 

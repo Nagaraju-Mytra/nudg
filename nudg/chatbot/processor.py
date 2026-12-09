@@ -156,7 +156,7 @@ class ChatbotProcessor:
 		if kind in ("Unsubscribe", "Subscribe"):
 			from nudg.services.campaign_replies import set_audience_unsubscribed
 
-			set_audience_unsubscribed(self.phone_number, 0 if kind == "Subscribe" else 1)
+			set_audience_unsubscribed(self.phone_number, 0 if kind == "Subscribe" else 1, self.account)
 			return keyword_doc.response_text
 		return None
 
@@ -334,26 +334,9 @@ def send_buttons(phone, account, message: str, buttons) -> str | None:
 
 
 def _send_buttons(phone, account, message, rows) -> str | None:
-	from whatsapp.whatsapp.api.messages import _resolve_to_profile, _submit
+	from nudg.integrations.whatsapp.adapter import send_local_buttons
 
-	from nudg.integrations.whatsapp.adapter import profile_on_account
-
-	profile = _resolve_to_profile(profile_on_account(phone, account), create_if_missing=True)
-	if not profile:
-		return send_text(phone, account, message)
-	doc = frappe.new_doc("WA Message")
-	doc.update({
-		"to": profile,
-		"message": message or "Choose an option",
-		"whatsapp_account": account,
-		"direction": "Outgoing",
-	})
-	for row in rows[:3]:
-		doc.append("interactive_buttons", row)
-	doc.flags.ignore_chatbot = True
-	doc.insert(ignore_permissions=True)
-	_submit(doc, f"Failed to send chatbot buttons to {profile}")
-	return doc.name
+	return send_local_buttons(phone, account, message, rows) or send_text(phone, account, message)
 
 
 def process_incoming_message(doc, method=None):

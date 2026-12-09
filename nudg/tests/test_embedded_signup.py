@@ -189,7 +189,9 @@ class TestEmbeddedSignup(unittest.TestCase):
 	def test_complete_signup_prefers_messaging_account_id(
 		self, _settings, _exchange, _phone, finish, payment, upsert
 	):
-		with patch.object(embedded_signup.frappe.db, "get_value", return_value="+15550100"):
+		with patch.object(embedded_signup.frappe.db, "get_value", side_effect=lambda *args: (
+			None if args[:1] == ("WA Account",) else "+15550100"
+		)):
 			result = embedded_signup.complete_signup(
 				"code",
 				waba_id="100",
@@ -236,7 +238,9 @@ class TestEmbeddedSignup(unittest.TestCase):
 	def test_complete_signup_cloud_default_still_skips_register_on_biz_app(
 		self, _settings, _exchange, _phone, finish, payment, upsert, _sync
 	):
-		with patch.object(embedded_signup.frappe.db, "get_value", return_value="+15550100"):
+		with patch.object(embedded_signup.frappe.db, "get_value", side_effect=lambda *args: (
+			None if args[:1] == ("WA Account",) else "+15550100"
+		)):
 			result = embedded_signup.complete_signup(
 				"code",
 				waba_id="100",

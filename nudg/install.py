@@ -120,7 +120,8 @@ def ensure_performance_indexes() -> None:
 		("WA Message", ["to", "creation"], "nudg_message_to_creation_idx"),
 		("WA Message", ["direction", "status", "creation"], "nudg_message_stuck_idx"),
 		("Nudg Message", ["conversation", "creation"], "nudg_msg_conv_creation_idx"),
-		("Nudg Message", ["inbox", "source_id"], "nudg_msg_inbox_source_idx"),
+		("Nudg Message", ["conversation", "is_private", "creation"], "nudg_msg_conv_priv_creation_idx"),
+		("Nudg Conversation", ["inbox", "source_id"], "nudg_conv_inbox_source_idx"),
 	)
 	for doctype, fields, index_name in specs:
 		try:
@@ -196,8 +197,21 @@ def account_site_fields() -> list[dict]:
 
 
 def profile_inbox_fields() -> list[dict]:
-	"""No custom inbox columns. Assignment, tags, and notes use Frappe core."""
-	return []
+	"""Record WhatsApp marketing consent on the account's own contact."""
+	return [
+		{
+			"fieldname": "consent_status", "label": "WhatsApp Consent", "fieldtype": "Select",
+			"options": "Pending\nOpted-In\nOpted-Out", "default": "Pending", "insert_after": "status", "read_only": 1,
+		},
+		{
+			"fieldname": "consent_reason", "label": "Consent Source", "fieldtype": "Small Text",
+			"insert_after": "consent_status", "read_only": 1,
+		},
+		{
+			"fieldname": "consent_recorded_at", "label": "Consent Recorded At", "fieldtype": "Datetime",
+			"insert_after": "consent_reason", "read_only": 1,
+		},
+	]
 
 
 def setup_standard_custom_fields():
@@ -481,8 +495,6 @@ def setup_standard_custom_fields():
 		_drop_custom_fields(
 			"WA Profile",
 			(
-				"consent_status",
-				"consent_reason",
 				"assignee",
 				"assignment_status",
 				"priority",

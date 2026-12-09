@@ -10,6 +10,8 @@ import json
 from typing import Any
 
 import frappe
+
+from nudg.security import publish_account_event
 from frappe.utils import now_datetime
 
 
@@ -180,7 +182,8 @@ class DeskMessageRepository:
 				record_name = doc.name
 
 		# Emit realtime broadcast to active browser sessions
-		frappe.publish_realtime(
+		publish_account_event(
+			channel_name,
 			"nudg_message",
 			{
 				"record_name": record_name,
@@ -241,7 +244,8 @@ class DeskMessageRepository:
 
 		frappe.db.set_value("WA Message", name, updates)
 
-		frappe.publish_realtime(
+		publish_account_event(
+			frappe.db.get_value("WA Message", name, "whatsapp_account"),
 			"nudg_message_status",
 			{
 				"message_id": message_id,
