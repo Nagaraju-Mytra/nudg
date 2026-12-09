@@ -15,6 +15,15 @@ export interface Account {
   is_default?: boolean
   /** Set when this user was given the number. Administrators who can see every number leave this unset. */
   assigned?: boolean
+  coexistence?: boolean
+  platform_type?: string
+  messaging_account_id?: string
+  meta_phone_status?: string
+  code_verification_status?: string
+  /** null/undefined when Meta health has never been checked */
+  payment_ok?: boolean | null
+  payment_checked_on?: string | null
+  display_phone_number?: string
 }
 
 export interface TemplateButton {

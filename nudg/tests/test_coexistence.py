@@ -14,6 +14,10 @@ class TestCoexistence(unittest.TestCase):
 	def test_business_app_event_skips_cloud_registration(self):
 		self.assertTrue(coexistence.on_business_app(False, "CLOUD_API", signup_event=True))
 
+	def test_cloud_api_opt_in_without_business_app_event(self):
+		"""Default Embedded Signup (business_app=0) stays Cloud API when the phone is not on biz app."""
+		self.assertFalse(coexistence.on_business_app(False, "CLOUD_API", signup_event=False))
+
 	def test_phone_on_the_business_app_is_coexistence(self):
 		self.assertTrue(coexistence.on_business_app(True, "CLOUD_API"))
 		self.assertTrue(coexistence.on_business_app(False, "SMB"))

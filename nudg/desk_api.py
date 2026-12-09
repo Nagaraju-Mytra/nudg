@@ -729,10 +729,21 @@ def get_user_account_status() -> dict:
 
 def _wa_account_fields() -> list[str]:
 	fields = ["name", "account_name", "status", "phone_id", "business_id", "app_id", "auto_read_receipts"]
-	if frappe.db.has_column("WA Account", "is_default"):
-		fields.append("is_default")
-	if frappe.db.has_column("WA Account", "embedded_signup"):
-		fields.append("embedded_signup")
+	optional = (
+		"is_default",
+		"embedded_signup",
+		"coexistence",
+		"platform_type",
+		"messaging_account_id",
+		"meta_phone_status",
+		"code_verification_status",
+		"payment_ok",
+		"payment_checked_on",
+		"display_phone_number",
+	)
+	for field in optional:
+		if frappe.db.has_column("WA Account", field):
+			fields.append(field)
 	return fields
 
 
@@ -745,12 +756,18 @@ def list_user_accounts() -> list[dict]:
 	if not accounts:
 		return []
 
-	return frappe.get_all(
+	rows = frappe.get_all(
 		"WA Account",
 		filters={"name": ["in", accounts]},
 		fields=_wa_account_fields(),
 		order_by="account_name asc",
 	)
+	for row in rows:
+		if "coexistence" in row:
+			row["coexistence"] = bool(row.get("coexistence"))
+		if "payment_ok" in row:
+			row["payment_ok"] = bool(row.get("payment_ok")) if row.get("payment_checked_on") else None
+	return rows
 
 
 @frappe.whitelist()
@@ -1333,12 +1350,33 @@ def complete_embedded_signup(
 	phone_number_id: str | None = None,
 	account_name: str | None = None,
 	business_app: int | str | None = 0,
+	messaging_account_id: str | None = None,
 ) -> dict:
 	"""Exchange an Embedded Signup code and connect the customer's WhatsApp account."""
 	_require_manager()
 	from nudg.integrations.embedded_signup import complete_signup
 
-	return complete_signup(code, waba_id, phone_number_id, account_name, business_app=business_app)
+	return complete_signup(
+		code,
+		waba_id,
+		phone_number_id,
+		account_name,
+		business_app=business_app,
+		messaging_account_id=messaging_account_id,
+	)
+
+
+@frappe.whitelist()
+def refresh_account_meta_status(account: str) -> dict:
+	"""Refresh Meta phone connection and payment health for one WA Account."""
+	_require_manager()
+	from nudg.security import get_user_wa_accounts
+	from nudg.integrations.embedded_signup import refresh_account_meta_status as refresh_status
+
+	allowed = get_user_wa_accounts(frappe.session.user)
+	if account not in allowed:
+		frappe.throw(_("You do not have access to this WhatsApp account."), frappe.PermissionError)
+	return refresh_status(account)
 
 
 @frappe.whitelist()

@@ -278,13 +278,28 @@ def apply_local_webhook(field: str | None, value: dict) -> None:
 
 def _deliver(account: str, payload: dict) -> str:
 	from nudg.integrations.coexistence import pace
+	from nudg.integrations.embedded_signup import payment_user_message, user_message
 
 	pace(account)
 	from whatsapp.whatsapp.doctype.wa_message.wa_message import _get_whatsapp_client
 
 	account_doc = frappe.get_doc("WA Account", account)
+	# Soft gate only after Meta health was checked and found unhealthy.
+	if (
+		frappe.db.has_column("WA Account", "payment_ok")
+		and frappe.db.has_column("WA Account", "payment_checked_on")
+		and account_doc.get("payment_checked_on")
+		and not frappe.utils.cint(account_doc.get("payment_ok"))
+	):
+		frappe.throw(payment_user_message())
 	settings = frappe.get_single("WA Settings")
-	result = _get_whatsapp_client(account_doc, settings).send_message(payload)
+	try:
+		result = _get_whatsapp_client(account_doc, settings).send_message(payload)
+	except Exception as exc:
+		mapped = user_message(str(exc))
+		if mapped == payment_user_message():
+			frappe.throw(mapped)
+		raise
 	messages = (result or {}).get("messages") or []
 	message_id = messages[0].get("id") if messages else ""
 	if not message_id:

@@ -18,6 +18,7 @@ type SignupConfig = {
 type SessionInfo = {
   waba_id: string
   phone_number_id: string
+  messaging_account_id: string
 }
 
 declare global {
@@ -35,8 +36,9 @@ const status = ref('')
 const error = ref('')
 const pin = ref('')
 const busy = ref(false)
+const keepBusinessApp = ref(false)
 
-let sessionInfo: SessionInfo = { waba_id: '', phone_number_id: '' }
+let sessionInfo: SessionInfo = { waba_id: '', phone_number_id: '', messaging_account_id: '' }
 let sessionEvent = ''
 let pendingCode = ''
 let finishing = false
@@ -72,9 +74,34 @@ async function loadConfig() {
   }
 }
 
+function firstMessagingAccountId(data?: {
+  messaging_account_ids?: unknown
+  messaging_account_id?: unknown
+}): string {
+  const ids = data?.messaging_account_ids
+  if (Array.isArray(ids) && ids.length) {
+    const first = ids.find((item) => item != null && String(item).trim())
+    if (first != null) return String(first)
+  }
+  if (data?.messaging_account_id != null && String(data.messaging_account_id).trim()) {
+    return String(data.messaging_account_id)
+  }
+  return ''
+}
+
 function onFacebookMessage(event: MessageEvent) {
   if (event.origin !== 'https://www.facebook.com' && event.origin !== 'https://web.facebook.com') return
-  let data: { type?: string; event?: string; data?: { waba_id?: string; phone_number_id?: string; error_message?: string } }
+  let data: {
+    type?: string
+    event?: string
+    data?: {
+      waba_id?: string
+      phone_number_id?: string
+      messaging_account_ids?: unknown
+      messaging_account_id?: unknown
+      error_message?: string
+    }
+  }
   try {
     data = typeof event.data === 'string' ? JSON.parse(event.data) : event.data
   } catch {
@@ -87,6 +114,7 @@ function onFacebookMessage(event: MessageEvent) {
     sessionInfo = {
       waba_id: String(data.data.waba_id),
       phone_number_id: data.data.phone_number_id ? String(data.data.phone_number_id) : '',
+      messaging_account_id: firstMessagingAccountId(data.data),
     }
   }
   if (name === 'CANCEL') {
@@ -110,7 +138,7 @@ async function launchSignup() {
   pendingCode = ''
   finishing = false
   sessionEvent = ''
-  sessionInfo = { waba_id: '', phone_number_id: '' }
+  sessionInfo = { waba_id: '', phone_number_id: '', messaging_account_id: '' }
   if (!config.value?.ready) {
     error.value = 'Save the App ID, configuration ID, and app secret first.'
     return
@@ -119,6 +147,13 @@ async function launchSignup() {
   try {
     await loadFacebookSdk(config.value.app_id, config.value.graph_api_version)
     status.value = 'Finish the Facebook window. Do not close this page.'
+    const extras: Record<string, unknown> = {
+      setup: {},
+      sessionInfoVersion: '3',
+    }
+    if (keepBusinessApp.value) {
+      extras.featureType = 'whatsapp_business_app_onboarding'
+    }
     window.FB?.login(
       (response) => {
         const code = response?.authResponse?.code || ''
@@ -134,11 +169,7 @@ async function launchSignup() {
         config_id: config.value.config_id,
         response_type: 'code',
         override_default_response_type: true,
-        extras: {
-          setup: {},
-          featureType: 'whatsapp_business_app_onboarding',
-          sessionInfoVersion: '3',
-        },
+        extras,
       },
     )
   } catch (err) {
@@ -159,7 +190,8 @@ async function finishSignup() {
       code: pendingCode,
       waba_id: sessionInfo.waba_id || undefined,
       phone_number_id: sessionInfo.phone_number_id || undefined,
-      business_app: sessionEvent === 'FINISH_WHATSAPP_BUSINESS_APP_ONBOARDING' ? 1 : 0,
+      messaging_account_id: sessionInfo.messaging_account_id || undefined,
+      business_app: sessionEvent === 'FINISH_WHATSAPP_BUSINESS_APP_ONBOARDING' || keepBusinessApp.value ? 1 : 0,
     })) as { account_name?: string; pin?: string; warnings?: string[]; coexistence?: boolean }
     pin.value = result.coexistence ? '' : result.pin || ''
     const warning = (result.warnings || [])
@@ -209,6 +241,10 @@ function loadFacebookSdk(app: string, version: string) {
 <template>
   <div>
     <div class="flex flex-col items-center gap-3">
+      <label class="flex max-w-xs cursor-pointer items-start gap-2 text-left text-xs text-ink-gray-7">
+        <input v-model="keepBusinessApp" type="checkbox" class="mt-0.5" :disabled="busy" />
+        <span>Keep WhatsApp Business app (coexistence). Leave unchecked for Cloud API only.</span>
+      </label>
       <Button
         variant="solid"
         theme="blue"
@@ -220,7 +256,7 @@ function loadFacebookSdk(app: string, version: string) {
         @click="launchSignup"
       />
       <p class="max-w-xs text-center text-xs text-ink-gray-6">
-        A number already on the WhatsApp Business app can stay on the phone. New Cloud API numbers are registered here.
+        Cloud API is the default. Turn on coexistence only when this number should stay on the WhatsApp Business app.
       </p>
       <Button
         variant="subtle"
