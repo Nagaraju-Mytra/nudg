@@ -91,10 +91,25 @@ def _handle_verification() -> Response:
 	return Response(str(challenge), status=200, mimetype="text/plain")
 
 
+def _read_webhook_secret() -> str:
+	field = None
+	try:
+		field = frappe.get_meta("WA Settings").get_field("webhook_secret")
+	except Exception:
+		field = None
+	if getattr(field, "fieldtype", None) == "Password":
+		from frappe.utils.password import get_decrypted_password
+
+		secret = get_decrypted_password("WA Settings", "WA Settings", "webhook_secret", raise_exception=False)
+		return secret if isinstance(secret, str) else ""
+	secret = frappe.db.get_single_value("WA Settings", "webhook_secret")
+	return secret if isinstance(secret, str) else ""
+
+
 def _verify_meta_signature() -> None:
 	"""Require a valid Meta App Secret signature before processing the payload."""
-	secret = frappe.db.get_single_value("WA Settings", "webhook_secret")
-	if not isinstance(secret, str) or not secret.strip():
+	secret = _read_webhook_secret()
+	if not secret.strip():
 		frappe.throw(_("The Meta webhook secret is not configured."), frappe.AuthenticationError)
 	request = getattr(frappe.local, "request", None)
 	raw = b""
