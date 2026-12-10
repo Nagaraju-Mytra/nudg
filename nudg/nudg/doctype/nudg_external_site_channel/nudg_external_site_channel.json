@@ -6,7 +6,8 @@
  "engine": "InnoDB",
  "field_order": [
   "channel_doctype",
-  "channel_name"
+  "channel_name",
+  "record_action"
  ],
  "fields": [
   {
@@ -25,6 +26,14 @@
    "label": "Channel",
    "options": "channel_doctype",
    "reqd": 1
+  },
+  {
+   "fieldname": "record_action",
+   "fieldtype": "Select",
+   "label": "Record Action",
+   "options": "Lead\nIssue\nLead and Issue",
+   "default": "Lead and Issue",
+   "in_list_view": 1
   }
  ],
  "index_web_pages_for_search": 0,

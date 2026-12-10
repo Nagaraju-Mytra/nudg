@@ -286,6 +286,7 @@ class TestEmbeddedSignup(unittest.TestCase):
 			patch.object(embedded_signup.frappe, "get_doc", return_value=doc),
 			patch.object(embedded_signup.frappe, "get_meta", return_value=meta),
 			patch.object(embedded_signup.frappe, "get_single", return_value=settings),
+			patch.object(embedded_signup.frappe.utils, "now_datetime"),
 			patch.object(
 				embedded_signup,
 				"public_config",

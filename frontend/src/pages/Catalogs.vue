@@ -731,27 +731,27 @@ watch(
         <NumberCard
           title="Catalogs"
           :value="catalogs.length"
-          color="#047857"
+          color="var(--ink-green-7)"
           :delta-caption="selectedCatalog ? 'Selected: ' + selectedCatalog.catalog_name : 'No catalog selected'"
         />
         <NumberCard
           title="Products"
           :value="totalProductsCount"
-          color="#047857"
+          color="var(--ink-green-7)"
           delta-caption="In the catalog selected on the left"
         />
         <NumberCard
           title="Active products"
           :value="activeProductsCount"
           :target="totalProductsCount"
-          color="#1D4ED8"
+          color="var(--ink-blue-7)"
           delta-caption="Send one product from a conversation"
         />
         <NumberCard
           title="Synced catalogs"
           :value="syncedCatalogsCount"
           :target="catalogs.length"
-          :color="syncStatusLabel === 'Error' ? '#B91C1C' : '#B45309'"
+          :color="syncStatusLabel === 'Error' ? 'var(--ink-red-7)' : 'var(--ink-amber-7)'"
           :delta-caption="'Selected: ' + syncStatusLabel"
         />
       </div>
@@ -889,7 +889,7 @@ watch(
                 <div class="min-w-0 flex-1">
                   <div class="flex items-start justify-between gap-3">
                     <h3 class="min-w-0 truncate text-sm font-semibold text-ink-gray-9">{{ item.item_name }}</h3>
-                    <span class="shrink-0 text-sm font-semibold tabular-nums text-emerald-700">
+                    <span class="shrink-0 text-sm font-semibold tabular-nums text-ink-green-8">
                       {{ formatCurrency(item.price, item.currency) }}
                     </span>
                   </div>
@@ -1069,7 +1069,7 @@ watch(
                 </div>
                 <div class="p-2.5">
                   <h4 class="text-xs font-bold text-ink-gray-9">{{ selectedItemToSend.item_name }}</h4>
-                  <p class="mt-0.5 text-xs font-extrabold text-emerald-800">
+                  <p class="mt-0.5 text-xs font-extrabold text-ink-green-9">
                     {{ formatCurrency(selectedItemToSend.price, selectedItemToSend.currency) }}
                   </p>
                   <p class="mt-0.5 text-[10px] text-ink-gray-5 line-clamp-1">{{ selectedItemToSend.description }}</p>

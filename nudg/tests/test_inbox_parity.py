@@ -10,7 +10,7 @@ from unittest.mock import MagicMock, patch
 import frappe
 from frappe.utils import now_datetime
 
-from nudg import api, desk_api
+from nudg import api, channels, desk_api
 from nudg.services import assignments
 
 
@@ -85,6 +85,16 @@ class TestInboxAndPresenceParity(unittest.TestCase):
 		self.assertIn("nudg_company", site_fields)
 		self.assertEqual(site_fields["nudg_company"]["options"], "Nudg Company")
 		self.assertNotIn("erp_site_url", site_fields)
+
+	def test_agent_sees_assigned_channel_without_account_settings_access(self):
+		self.mock_db.exists.side_effect = lambda doctype, name: name == "WA Account"
+		with (
+			patch.object(frappe, "has_permission", side_effect=lambda doctype, perm: doctype == "WA Message"),
+			patch.object(api, "_accounts", return_value=[{"name": "Assigned", "account_name": "Sales", "status": "Active"}]),
+		):
+			workspace = channels.get_workspace_channels()
+		self.assertTrue(workspace["capabilities"]["whatsapp"])
+		self.assertEqual([entry["id"] for entry in workspace["channels"]], ["Assigned"])
 
 	# -------------------------------------------------------------------------
 	# 2. Conversation Tags Tests

@@ -15,6 +15,13 @@ from frappe import _
 from frappe.rate_limiter import rate_limit
 from frappe.utils import get_datetime, now_datetime
 
+# Per-IP ceilings sized for 120 visitors sharing one connection, with room for
+# reconnects and a three-second polling interval. Each request still validates
+# its widget inbox and, where required, its signed visitor session.
+WIDGET_STARTS_PER_MINUTE = 180
+WIDGET_READS_PER_MINUTE = 3600
+WIDGET_SENDS_PER_MINUTE = 180
+
 
 def _request_origin() -> str | None:
 	req = getattr(frappe.local, "request", None)
@@ -59,12 +66,15 @@ def _signing_key(inbox) -> bytes:
 	except Exception:
 		secret = ""
 	if not secret:
-		secret = str(getattr(frappe.local.conf, "secret_key", None) or frappe.local.site or "nudg-widget")
+		frappe.throw(_("Widget signing credentials are unavailable."), frappe.AuthenticationError)
 	return secret.encode("utf-8")
 
 
-def _sign_session(inbox, source_id: str) -> str:
-	payload = json.dumps({"i": inbox.name, "s": source_id}, separators=(",", ":"), sort_keys=True)
+def _sign_session(inbox, source_id: str, *, verified: bool = False) -> str:
+	claims = {"i": inbox.name, "s": source_id}
+	if verified:
+		claims["v"] = True
+	payload = json.dumps(claims, separators=(",", ":"), sort_keys=True)
 	b64 = base64.urlsafe_b64encode(payload.encode("utf-8")).decode("ascii")
 	sig = hmac.new(_signing_key(inbox), b64.encode("ascii"), hashlib.sha256).hexdigest()
 	return f"{b64}.{sig}"
@@ -81,9 +91,14 @@ def _verify_session(inbox, session_token: str | None) -> str | None:
 		data = json.loads(base64.urlsafe_b64decode(b64.encode("ascii")).decode("utf-8"))
 	except Exception:
 		return None
-	if data.get("i") != inbox.name or not data.get("s"):
+	if not isinstance(data, dict) or data.get("i") != inbox.name:
 		return None
-	return str(data["s"])
+	source_id = data.get("s")
+	if not isinstance(source_id, str) or not source_id:
+		return None
+	if not source_id.startswith("vis_") and data.get("v") is not True:
+		return None
+	return source_id
 
 
 def _sanitize_message(row: dict[str, Any]) -> dict[str, Any]:
@@ -100,33 +115,24 @@ def _sanitize_message(row: dict[str, Any]) -> dict[str, Any]:
 
 
 def _find_or_create_contact(
+	inbox_name: str,
 	source_id: str,
 	name: str | None = None,
 	email: str | None = None,
 	phone: str | None = None,
-	identifier: str | None = None,
 ) -> str:
 	email = (email or "").strip() or None
 	phone = (phone or "").strip() or None
-	identifier = (identifier or "").strip() or None
 	clean_name = (name or "").strip() or None
-
-	existing = None
-	if identifier:
-		existing = frappe.db.get_value("Contact", {"nudg_identifier": identifier}, "name")
-	if not existing and email:
-		existing = frappe.db.get_value("Contact", {"email_id": email}, "name")
-	if not existing and phone:
-		existing = frappe.db.get_value("Contact", {"mobile_no": phone}, "name")
+	identity = json.dumps([inbox_name, source_id], separators=(",", ":"))
+	identifier = f"widget:{hashlib.sha256(identity.encode('utf-8')).hexdigest()}"
+	existing = frappe.db.get_value("Contact", {"nudg_identifier": identifier}, "name")
 
 	if existing:
 		contact = frappe.get_doc("Contact", existing)
 		changed = False
 		if clean_name and (not contact.first_name or contact.first_name.startswith("Visitor ")):
 			contact.first_name = clean_name
-			changed = True
-		if identifier and not contact.get("nudg_identifier"):
-			contact.nudg_identifier = identifier
 			changed = True
 		if email and not any(r.email_id == email for r in (contact.email_ids or [])):
 			contact.append("email_ids", {"email_id": email, "is_primary": 0 if contact.email_id else 1})
@@ -138,11 +144,10 @@ def _find_or_create_contact(
 			contact.save(ignore_permissions=True)
 		return contact.name
 
-	first_name = clean_name or email or phone or f"Visitor {source_id[:6]}"
+	first_name = clean_name or email or phone or f"Visitor {source_id.removeprefix('vis_')[:12]}"
 	contact = frappe.new_doc("Contact")
 	contact.first_name = first_name
-	if identifier:
-		contact.nudg_identifier = identifier
+	contact.nudg_identifier = identifier
 	if email:
 		contact.append("email_ids", {"email_id": email, "is_primary": 1})
 	if phone:
@@ -166,6 +171,7 @@ def _publish_widget_message(conv, msg_dict: dict[str, Any]) -> None:
 		frappe.publish_realtime(
 			f"nudg_widget:{conv.pubsub_token}",
 			_sanitize_message(msg_dict),
+			after_commit=True,
 		)
 	except Exception:
 		pass
@@ -184,20 +190,20 @@ def _publish_inbox_update(inbox, conv, msg_dict: dict[str, Any]) -> None:
 	}
 	for user in recipients:
 		try:
-			frappe.publish_realtime("nudg_inbox", payload, user=user)
+			frappe.publish_realtime("nudg_inbox", payload, user=user, after_commit=True)
 		except Exception:
 			pass
 
 
 @frappe.whitelist(allow_guest=True)
-@rate_limit(limit=60, seconds=60)
+@rate_limit(limit=WIDGET_STARTS_PER_MINUTE, seconds=60)
 def init_widget(website_token: str) -> dict[str, Any]:
 	inbox = _get_active_widget_inbox(website_token)
 	return inbox.to_public_config()
 
 
 @frappe.whitelist(allow_guest=True)
-@rate_limit(limit=30, seconds=60)
+@rate_limit(limit=WIDGET_STARTS_PER_MINUTE, seconds=60)
 def create_or_resume_session(website_token: str, session_token: str | None = None) -> dict[str, Any]:
 	inbox = _get_active_widget_inbox(website_token)
 	source_id = _verify_session(inbox, session_token)
@@ -213,7 +219,7 @@ def create_or_resume_session(website_token: str, session_token: str | None = Non
 
 
 @frappe.whitelist(allow_guest=True)
-@rate_limit(limit=20, seconds=60)
+@rate_limit(limit=WIDGET_STARTS_PER_MINUTE, seconds=60)
 def set_user(
 	website_token: str,
 	session_token: str,
@@ -228,7 +234,9 @@ def set_user(
 	if not source_id:
 		frappe.throw(_("Invalid widget session."), frappe.PermissionError)
 
-	verified = False
+	if not identifier or identifier.startswith("vis_"):
+		frappe.throw(_("Invalid widget identity."), frappe.PermissionError)
+
 	if identifier_hash:
 		expected = hmac.new(
 			_signing_key(inbox),
@@ -237,29 +245,30 @@ def set_user(
 		).hexdigest()
 		if not hmac.compare_digest(str(identifier_hash), expected):
 			frappe.throw(_("Invalid HMAC identity signature."), frappe.PermissionError)
-		verified = True
+	elif frappe.session.user == "Guest" or identifier != frappe.session.user:
+		frappe.throw(_("Verify this widget identity before setting it."), frappe.PermissionError)
 
-	contact_name = _find_or_create_contact(
-		source_id=source_id,
+	conv = _active_conversation(inbox.name, identifier)
+	contact_name = conv.contact if conv else _find_or_create_contact(
+		inbox_name=inbox.name,
+		source_id=identifier,
 		name=name,
 		email=email,
 		phone=phone,
-		identifier=identifier,
 	)
-	new_token = _sign_session(inbox, identifier)
-	conv = _active_conversation(inbox.name, identifier)
-	if conv and verified and not conv.hmac_verified:
+	new_token = _sign_session(inbox, identifier, verified=True)
+	if conv and not conv.hmac_verified:
 		conv.db_set("hmac_verified", 1)
 	return {
 		"session_token": new_token,
 		"contact": contact_name,
-		"hmac_verified": verified,
+		"hmac_verified": True,
 		"pubsub_token": conv.pubsub_token if conv else None,
 	}
 
 
 @frappe.whitelist(allow_guest=True)
-@rate_limit(limit=300, seconds=60)
+@rate_limit(limit=WIDGET_READS_PER_MINUTE, seconds=60)
 def get_messages(
 	website_token: str,
 	session_token: str,
@@ -298,7 +307,7 @@ def get_messages(
 
 
 @frappe.whitelist(allow_guest=True)
-@rate_limit(limit=30, seconds=60)
+@rate_limit(limit=WIDGET_SENDS_PER_MINUTE, seconds=60)
 def send_message(
 	website_token: str,
 	session_token: str,
@@ -326,6 +335,7 @@ def send_message(
 	is_new_conv = not conv
 	if not conv:
 		contact_name = _find_or_create_contact(
+			inbox_name=inbox.name,
 			source_id=source_id,
 			name=pre_chat.get("name"),
 			email=pre_chat.get("email"),
@@ -378,6 +388,7 @@ def send_message(
 		frappe.enqueue(
 			"nudg.widget_api.run_bot_reply",
 			queue="short",
+			enqueue_after_commit=True,
 			inbox_name=inbox.name,
 			conversation_name=conv.name,
 			message_text=text,
@@ -531,7 +542,13 @@ def save_widget_inbox(
 	doc.enable_ai_bot = int(bool(enable_ai_bot))
 	doc.ai_chatbot = ai_chatbot or None
 	doc.whatsapp_fallback_account = whatsapp_fallback_account or None
-	doc.external_site = external_site or None
+	if external_site is not None:
+		if external_site:
+			site = frappe.get_doc("Nudg External Site", external_site)
+			site.check_permission("write")
+			if (site.get("nudg_company") or None) != (doc.get("nudg_company") or None):
+				frappe.throw(_("Choose an external site from the same company."), frappe.PermissionError)
+		doc.external_site = external_site or None
 	doc.auto_embed_on_site = int(bool(auto_embed_on_site))
 	doc.status = status
 	doc.save()
@@ -547,7 +564,9 @@ def get_widget_hmac_secret(inbox: str) -> dict[str, str]:
 
 
 @frappe.whitelist()
-def list_widget_conversations(status: str | None = None, inbox: str | None = None) -> list[dict[str, Any]]:
+def list_widget_conversations(
+	status: str | None = None, inbox: str | None = None, start: int = 0, limit: int = 50
+) -> list[dict[str, Any]]:
 	_require_login()
 	if not frappe.db.exists("DocType", "Nudg Conversation"):
 		return []
@@ -569,8 +588,9 @@ def list_widget_conversations(status: str | None = None, inbox: str | None = Non
 			"unread_count",
 			"csat_rating",
 		],
-		order_by="last_message_at desc",
-		limit_page_length=50,
+		order_by="last_message_at desc, name desc",
+		limit_start=max(0, start),
+		limit_page_length=max(1, min(limit, 100)),
 	)
 	for row in rows:
 		c = frappe.db.get_value(
@@ -638,10 +658,24 @@ def get_widget_thread(conversation: str) -> dict[str, Any]:
 		["first_name", "email_id", "mobile_no", "nudg_identifier"],
 		as_dict=True,
 	) or {}
+	from nudg.services.channel_addons import resolve_site
+
+	try:
+		site, actions = resolve_site("Nudg Inbox", conv.inbox)
+		if not site:
+			actions = tuple(target for target in ("Lead", "Issue")
+			                if frappe.db.exists("DocType", target) and frappe.has_permission(target, "create"))
+		elif site.status != "Connected":
+			actions = ()
+	except (frappe.PermissionError, frappe.ValidationError):
+		actions = ()
+
 	return {
+		"record_actions": list(actions),
 		"conversation": {
 			"name": conv.name,
 			"inbox": conv.inbox,
+			"inbox_name": frappe.db.get_value("Nudg Inbox", conv.inbox, "inbox_name"),
 			"status": conv.status,
 			"csat_rating": conv.csat_rating,
 			"csat_feedback": conv.csat_feedback,
@@ -707,19 +741,7 @@ def update_widget_conversation_status(conversation: str, status: str) -> dict[st
 	return {"name": conv.name, "status": status}
 
 
-def _resolve_external_site_for_inbox(inbox_doc) -> str | None:
-	if getattr(inbox_doc, "external_site", None):
-		return inbox_doc.external_site
-	if frappe.db.exists("DocType", "Nudg External Site Channel"):
-		return frappe.db.get_value(
-			"Nudg External Site Channel",
-			{"channel_doctype": "Nudg Inbox", "channel_name": inbox_doc.name, "parenttype": "Nudg External Site"},
-			"parent",
-		)
-	return None
-
-
-@frappe.whitelist()
+@frappe.whitelist(methods=["POST"])
 def create_linked_record(
 	conversation: str,
 	target_doctype: str,
@@ -758,17 +780,14 @@ def create_linked_record(
 			"description": last_msg or title,
 		}
 
-	ext_site_name = _resolve_external_site_for_inbox(inbox)
-	doc_name = None
-	if ext_site_name and frappe.db.exists("Nudg External Site", ext_site_name):
-		site = frappe.get_doc("Nudg External Site", ext_site_name)
-		api_secret = site.get_password("api_secret") if site.api_secret else ""
-		if site.site_url and site.api_key and api_secret:
-			from nudg.integrations.erpnext.client import ERPNextClient
+	from nudg.services.channel_addons import create_remote_record, resolve_site
 
-			client = ERPNextClient(site.site_url, site.api_key, api_secret)
-			created = client.post(f"/api/resource/{target_doctype}", payload)
-			doc_name = (created or {}).get("data", {}).get("name") or (created or {}).get("name")
+	site, actions = resolve_site("Nudg Inbox", inbox.name)
+	doc_name = None
+	if site:
+		if target_doctype not in actions:
+			frappe.throw(_("This record type is not enabled for this channel."), frappe.PermissionError)
+		doc_name = create_remote_record(site, target_doctype, payload)
 
 	if not doc_name:
 		if not frappe.db.exists("DocType", target_doctype):
@@ -788,25 +807,33 @@ def create_linked_record(
 
 @frappe.whitelist()
 def list_external_sites() -> list[dict[str, Any]]:
-	_require_login()
+	frappe.only_for(("WhatsApp Manager", "System Manager"))
 	if not frappe.db.exists("DocType", "Nudg External Site"):
 		return []
+	from nudg.security import get_user_nudg_inboxes, get_user_wa_accounts
+
+	allowed = {("Nudg Inbox", name) for name in get_user_nudg_inboxes()}
+	allowed.update(("WA Account", name) for name in get_user_wa_accounts())
 	sites = frappe.get_list(
 		"Nudg External Site",
-		fields=["name", "site_name", "site_url", "status", "api_key", "last_error", "modified"],
+		fields=["name", "site_name", "site_url", "status", "nudg_company"],
 		order_by="modified desc",
+		limit_page_length=0,
 	)
 	for row in sites:
-		row["channels"] = frappe.get_all(
-			"Nudg External Site Channel",
-			filters={"parent": row["name"], "parenttype": "Nudg External Site"},
-			fields=["channel_doctype", "channel_name"],
-			order_by="idx asc",
-		)
+		doc = frappe.get_doc("Nudg External Site", row["name"])
+		row["has_api_key"] = bool(doc.api_key)
+		channels = doc.get("channels") or []
+		row["channels"] = [
+			{"channel_doctype": link.channel_doctype, "channel_name": link.channel_name,
+			 "record_action": link.get("record_action") or "Lead and Issue"}
+			for link in channels if (link.channel_doctype, link.channel_name) in allowed
+		]
+		row["has_hidden_channels"] = len(channels) != len(row["channels"])
 	return sites
 
 
-@frappe.whitelist()
+@frappe.whitelist(methods=["POST"])
 def save_external_site(
 	site_name: str,
 	site_url: str,
@@ -816,14 +843,25 @@ def save_external_site(
 	channels: str | list | None = None,
 	name: str | None = None,
 ) -> dict[str, Any]:
-	_require_login()
-	if name and frappe.db.exists("Nudg External Site", name):
+	frappe.only_for(("WhatsApp Manager", "System Manager"))
+	from nudg.services.channel_addons import verify_site_credentials
+
+	if not frappe.db.has_column("Nudg External Site Channel", "record_action"):
+		frappe.throw(_("Update the Nudg site schema before editing external site links."), frappe.ValidationError)
+
+	if name:
 		doc = frappe.get_doc("Nudg External Site", name)
 		doc.check_permission("write")
+		if any(not frappe.has_permission(link.channel_doctype, "write", link.channel_name)
+		       for link in doc.get("channels") or []):
+			frappe.throw(_("You must be able to manage all linked channels to edit this connection."), frappe.PermissionError)
+		if doc.site_url.rstrip("/") != site_url.strip().rstrip("/") and doc.api_secret and not (api_key and api_secret):
+			frappe.throw(_("Enter fresh API credentials when changing the site URL."))
 	else:
 		doc = frappe.new_doc("Nudg External Site")
 		doc.site_name = site_name
 
+	verify = doc.is_new() or doc.status != "Connected" or bool(api_key or api_secret)
 	doc.site_url = site_url
 	doc.status = status
 	if api_key is not None:
@@ -834,25 +872,32 @@ def save_external_site(
 	if isinstance(channels, str):
 		try:
 			channels = json.loads(channels)
-		except Exception:
-			channels = []
-	if isinstance(channels, list):
+		except ValueError:
+			frappe.throw(_("Invalid linked channels."), frappe.ValidationError)
+	if channels is not None:
+		if not isinstance(channels, list) or not channels or any(not isinstance(row, dict) for row in channels):
+			frappe.throw(_("Choose at least one channel."), frappe.ValidationError)
 		doc.set("channels", [])
-		for ch in channels:
-			if isinstance(ch, dict) and ch.get("channel_doctype") and ch.get("channel_name"):
-				doc.append(
-					"channels",
-					{"channel_doctype": ch["channel_doctype"], "channel_name": ch["channel_name"]},
-				)
+		for row in channels:
+			doc.append("channels", {
+				"channel_doctype": row.get("channel_doctype"),
+				"channel_name": row.get("channel_name"),
+				"record_action": row.get("record_action") or "Lead and Issue",
+			})
 
 	doc.save()
+	if verify and doc.status == "Connected":
+		verify_site_credentials(doc)
 	return {"name": doc.name, "site_name": doc.site_name, "status": doc.status}
 
 
-@frappe.whitelist()
+@frappe.whitelist(methods=["POST"])
 def delete_external_site(name: str) -> dict[str, bool]:
-	_require_login()
+	frappe.only_for(("WhatsApp Manager", "System Manager"))
 	doc = frappe.get_doc("Nudg External Site", name)
 	doc.check_permission("delete")
+	if any(not frappe.has_permission(link.channel_doctype, "write", link.channel_name)
+	       for link in doc.get("channels") or []):
+		frappe.throw(_("You must be able to manage all linked channels to delete this connection."), frappe.PermissionError)
 	doc.delete()
 	return {"ok": True}

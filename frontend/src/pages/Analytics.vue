@@ -85,12 +85,11 @@ const sampleHistory = [
 ]
 
 const themeColors: Record<string, string> = {
-  blue: '#0369A1',
-  teal: '#075E54',
-  green: '#047857',
-  amber: '#B45309',
-  red: '#B91C1C',
-  purple: '#6D28D9',
+  blue: 'var(--ink-blue-7)',
+  green: 'var(--ink-green-7)',
+  amber: 'var(--ink-amber-7)',
+  red: 'var(--ink-red-7)',
+  violet: 'var(--ink-violet-7)',
 }
 
 const cards = computed(() => {
@@ -109,7 +108,7 @@ const cards = computed(() => {
       value: row.messages_out || 0,
       subtext: 'Free-form & template sends',
       pill: 'Outbound',
-      theme: 'teal',
+      theme: 'green',
     },
     {
       label: 'Delivery Success Rate',
@@ -137,7 +136,7 @@ const cards = computed(() => {
       value: row.campaigns_sent || 0,
       subtext: 'Outbound marketing campaigns',
       pill: 'Broadcasts',
-      theme: 'purple',
+      theme: 'violet',
     },
   ]
 })
@@ -337,7 +336,7 @@ onUnmounted(() => window.clearInterval(timer))
       <!-- Snapshot Status Bar -->
       <div class="flex flex-col sm:flex-row sm:items-center sm:justify-between gap-2 text-xs text-ink-gray-5 border-b border-outline-gray-2 pb-3">
         <div class="flex items-center gap-2">
-          <span class="size-2 rounded-full bg-emerald-500" />
+          <span class="size-2 rounded-full bg-surface-green-6" />
           <span>
             Snapshot Date: <strong class="text-ink-gray-8">{{ formatDay(latest.snapshot_date) }}</strong>
           </span>
@@ -423,13 +422,13 @@ onUnmounted(() => window.clearInterval(timer))
             <NumberCard
               title="Delivery success"
               :value="`${deliveryRate}%`"
-              color="#047857"
+              color="var(--ink-green-7)"
               delta-caption="Carrier & Meta handoff rate"
             />
             <NumberCard
               title="SLA window sessions"
               :value="latest.open_conversations"
-              color="#047857"
+              color="var(--ink-green-7)"
               delta-caption="Active customer care sessions"
             />
           </div>

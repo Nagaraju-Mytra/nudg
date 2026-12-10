@@ -1,6 +1,6 @@
 <script setup lang="ts">
 import { computed, onMounted, ref, watch } from 'vue'
-import { Badge, Button, Checkbox, Dialog, FormControl, Switch, TabButtons, TimePicker, dialog, toast } from 'frappe-ui'
+import { Badge, Button, Checkbox, Dialog, FormControl, ItemListRow, Switch, TabButtons, TimePicker, dialog, toast } from 'frappe-ui'
 import AccountSelect from '@/components/AccountSelect.vue'
 import DeskCard from '@/components/desk/DeskCard.vue'
 import DeskEmpty from '@/components/desk/DeskEmpty.vue'
@@ -410,7 +410,7 @@ onMounted(async () => {
             :key="row.name"
             as="div"
             size="lg"
-            class="px-4 py-3 hover:bg-surface-gray-1"
+            class="flex-col !items-start px-4 py-3 hover:bg-surface-gray-1 sm:flex-row sm:!items-center"
           >
             <template #label>
               <div class="min-w-0">
@@ -419,7 +419,7 @@ onMounted(async () => {
               </div>
             </template>
             <template #suffix>
-              <div class="flex items-center gap-2">
+              <div class="flex flex-wrap items-center gap-2">
                 <Badge :label="row.match_type" variant="subtle" theme="gray" size="sm" />
                 <Button variant="ghost" size="sm" label="Edit" @click="openKeyword(row)" />
                 <Button variant="ghost" size="sm" theme="red" label="Delete" @click="removeKeyword(row.name)" />

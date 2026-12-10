@@ -13,7 +13,7 @@ withDefaults(
     interactive?: boolean
     as?: 'div' | 'section' | 'article' | 'a' | 'button'
     href?: string
-    /** Soft teal surface for policy / tip panels. */
+    /** Soft green surface for policy / tip panels. */
     tone?: 'default' | 'accent'
   }>(),
   {
@@ -33,7 +33,7 @@ withDefaults(
     class="relative min-w-0 overflow-hidden rounded-4 border"
     :class="[
       tone === 'accent'
-        ? 'border-teal-200/60 bg-gradient-to-br from-teal-50/70 to-emerald-50/40'
+        ? 'border-outline-green-2 bg-surface-green-1'
         : 'border-outline-gray-1 bg-surface-elevation-2',
       padding ? 'p-5' : '',
       interactive || as === 'a' || as === 'button'
@@ -44,7 +44,7 @@ withDefaults(
   >
     <div
       v-if="title || $slots.header || $slots.actions"
-      class="mb-3 flex items-start justify-between gap-3 border-b border-outline-gray-1 pb-3"
+      class="mb-3 flex flex-wrap items-start justify-between gap-3 border-b border-outline-gray-1 pb-3"
     >
       <div class="min-w-0">
         <slot name="header">
@@ -58,7 +58,7 @@ withDefaults(
           <p v-if="description" class="mt-0.5 text-xs text-ink-gray-5">{{ description }}</p>
         </slot>
       </div>
-      <div v-if="$slots.actions" class="flex shrink-0 items-center gap-2">
+      <div v-if="$slots.actions" class="flex flex-wrap items-center gap-2">
         <slot name="actions" />
       </div>
     </div>

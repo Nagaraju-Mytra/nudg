@@ -107,10 +107,7 @@ has_permission = {
 
 export_python_type_annotations = True
 
-# Meta may be pointed at the official webhook. This wrapper keeps the raw
-# payload for chatbot button ids and WhatsApp Flow replies, then calls it.
 override_whitelisted_methods = {
-	"whatsapp.whatsapp.webhook.handler": "nudg.integrations.webhook.handler",
 	"whatsapp.whatsapp.api.messages.send_message": "nudg.integrations.whatsapp.scoped_api.send_message",
 	"whatsapp.whatsapp.api.messages.send_template": "nudg.integrations.whatsapp.scoped_api.send_template_message",
 	"whatsapp.whatsapp.api.messages.send_flow": "nudg.integrations.whatsapp.scoped_api.send_flow",

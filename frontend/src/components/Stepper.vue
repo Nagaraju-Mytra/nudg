@@ -28,7 +28,7 @@ function stateFor(index: number): 'done' | 'active' | 'pending' {
           <span
             class="flex h-6 w-6 shrink-0 items-center justify-center rounded-full border text-xs font-medium transition"
             :class="{
-              'border-emerald-600 bg-emerald-600 text-white': stateFor(index) === 'done',
+              'border-outline-green-7 bg-surface-green-7 text-white': stateFor(index) === 'done',
               'border-ink-gray-9 bg-ink-gray-9 text-white': stateFor(index) === 'active',
               'border-outline-gray-3 bg-surface-white text-ink-gray-5': stateFor(index) === 'pending',
             }"
@@ -58,7 +58,7 @@ function stateFor(index: number): 'done' | 'active' | 'pending' {
         <div
           v-if="index < steps.length - 1"
           class="h-px w-6 sm:w-12"
-          :class="stateFor(index) === 'done' ? 'bg-emerald-600' : 'bg-outline-gray-2'"
+          :class="stateFor(index) === 'done' ? 'bg-surface-green-7' : 'bg-outline-gray-2'"
           aria-hidden="true"
         />
       </li>

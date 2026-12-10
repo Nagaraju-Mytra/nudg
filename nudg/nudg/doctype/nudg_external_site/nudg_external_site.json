@@ -113,11 +113,6 @@
    "report": 1,
    "role": "WhatsApp Manager",
    "write": 1
-  },
-  {
-   "read": 1,
-   "report": 1,
-   "role": "WhatsApp User"
   }
  ],
  "sort_field": "modified",

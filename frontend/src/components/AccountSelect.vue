@@ -11,7 +11,7 @@ const options = computed(() => [
   {
     label: 'All Accounts',
     value: 'all',
-    description: 'Show all channels',
+    description: 'Show all WhatsApp numbers',
   },
   ...(desk.inbox.value?.accounts || []).map((row) => ({
     label: row.account_name || row.name,
@@ -32,6 +32,7 @@ function onUpdate(value: string | number | null | undefined) {
       :model-value="desk.account.value || 'all'"
       :options="options"
       :disabled="options.length <= 1"
+      aria-label="WhatsApp account"
       placeholder="All Accounts"
       @update:model-value="onUpdate"
     />

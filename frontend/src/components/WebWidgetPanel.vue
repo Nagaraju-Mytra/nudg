@@ -1,4 +1,5 @@
 <script setup lang="ts">
+import { capabilities, refreshWorkspaceChannels } from '@/stores/channels'
 import { onMounted, ref } from 'vue'
 import { Badge, Button, Checkbox, Dialog, FormControl, Select, call, toast } from 'frappe-ui'
 
@@ -19,12 +20,10 @@ interface WidgetInbox {
   enable_ai_bot: number
   ai_chatbot?: string
   whatsapp_fallback_account?: string
-  external_site?: string
   auto_embed_on_site: number
 }
 
 const inboxes = ref<WidgetInbox[]>([])
-const externalSites = ref<Array<{ label: string; value: string }>>([])
 const loading = ref(true)
 const dialogOpen = ref(false)
 const saving = ref(false)
@@ -43,22 +42,13 @@ const form = ref({
   enable_ai_bot: false,
   ai_chatbot: '',
   whatsapp_fallback_account: '',
-  external_site: '',
   auto_embed_on_site: false,
 })
 
 async function load() {
   loading.value = true
   try {
-    const [rows, sites] = await Promise.all([
-      call<WidgetInbox[]>('nudg.widget_api.list_widget_inboxes'),
-      call<Array<{ name: string; site_name: string }>>('nudg.widget_api.list_external_sites').catch(() => []),
-    ])
-    inboxes.value = rows || []
-    externalSites.value = [
-      { label: 'None (Local)', value: '' },
-      ...(sites || []).map((s) => ({ label: s.site_name || s.name, value: s.name })),
-    ]
+    inboxes.value = await call<WidgetInbox[]>('nudg.widget_api.list_widget_inboxes') || []
   } catch (err) {
     toast.error(errMsg(err))
   } finally {
@@ -79,8 +69,7 @@ function openNew() {
     enable_ai_bot: false,
     ai_chatbot: '',
     whatsapp_fallback_account: '',
-    external_site: '',
-    auto_embed_on_site: false,
+      auto_embed_on_site: false,
   }
   dialogOpen.value = true
 }
@@ -98,7 +87,6 @@ function openEdit(row: WidgetInbox) {
     enable_ai_bot: Boolean(row.enable_ai_bot),
     ai_chatbot: row.ai_chatbot || '',
     whatsapp_fallback_account: row.whatsapp_fallback_account || '',
-    external_site: row.external_site || '',
     auto_embed_on_site: Boolean(row.auto_embed_on_site),
   }
   dialogOpen.value = true
@@ -122,13 +110,12 @@ async function save() {
       pre_chat_enabled: form.value.pre_chat_enabled ? 1 : 0,
       enable_ai_bot: form.value.enable_ai_bot ? 1 : 0,
       ai_chatbot: form.value.ai_chatbot.trim() || undefined,
-      whatsapp_fallback_account: form.value.whatsapp_fallback_account.trim() || undefined,
-      external_site: form.value.external_site || undefined,
+      whatsapp_fallback_account: capabilities.value.whatsapp ? form.value.whatsapp_fallback_account.trim() || undefined : undefined,
       auto_embed_on_site: form.value.auto_embed_on_site ? 1 : 0,
     })
     dialogOpen.value = false
     toast.success('Website Live Chat saved.')
-    await load()
+    await Promise.all([load(), refreshWorkspaceChannels()])
   } catch (err) {
     toast.error(errMsg(err))
   } finally {
@@ -277,18 +264,15 @@ onMounted(load)
             <label class="block text-xs font-medium text-ink-gray-7">Widget Color</label>
             <input type="color" v-model="form.widget_color" class="h-9 w-16 cursor-pointer rounded border border-outline-gray-3 bg-surface-white p-0.5" />
           </div>
-          <div class="space-y-1">
-            <label class="block text-xs font-medium text-ink-gray-7">External Site (Lead / Issue)</label>
-            <Select v-model="form.external_site" :options="externalSites" />
-          </div>
+
         </div>
         <FormControl label="Allowed Domains (optional, one per line)" type="textarea" v-model="form.allowed_domains" placeholder="acme.com" />
-        <div class="grid grid-cols-2 gap-2">
+        <div v-if="capabilities.whatsapp" class="grid gap-2 sm:grid-cols-2">
           <FormControl label="WhatsApp Fallback Account" v-model="form.whatsapp_fallback_account" placeholder="WA Account name" />
           <FormControl label="AI Chatbot (WA Chatbot)" v-model="form.ai_chatbot" placeholder="WA Chatbot name" />
         </div>
         <Checkbox v-model="form.pre_chat_enabled" label="Ask Name & Email before chat" />
-        <Checkbox v-model="form.enable_ai_bot" label="Enable AI Bot First-Responder" />
+        <Checkbox v-if="capabilities.whatsapp" v-model="form.enable_ai_bot" label="Enable AI Bot First-Responder" />
         <Checkbox v-model="form.auto_embed_on_site" label="Auto-embed on this Frappe site's web pages" />
       </div>
       <template #actions>

@@ -1,6 +1,6 @@
 <script setup lang="ts">
 import { computed, onMounted, ref } from 'vue'
-import { Button, FormControl, call } from 'frappe-ui'
+import { Alert, Button, FormControl, call } from 'frappe-ui'
 import logoUrl from '@/assets/logo.svg'
 import { errorText } from '@/utils/errors'
 
@@ -45,6 +45,7 @@ onMounted(async () => {
 })
 
 async function submitCompany() {
+  if (busy.value) return
   error.value = ''
   if (!form.value.company_name.trim()) {
     error.value = 'Organization name is required.'
@@ -60,7 +61,7 @@ async function submitCompany() {
       timezone: form.value.timezone.trim(),
       industry: form.value.industry.trim(),
     })
-    window.location.href = '/nudg'
+    window.location.href = '/nudg/get-started?choose=1'
   } catch (caught) {
     error.value = errorText(caught, 'Could not complete organization setup.')
   } finally {
@@ -70,121 +71,37 @@ async function submitCompany() {
 </script>
 
 <template>
-  <div class="grid min-h-screen grid-cols-1 bg-surface-white lg:grid-cols-2">
-    <!-- Left: Nudg Intro (desktop) -->
-    <div class="bg-nudg-dark-hero hidden flex-col justify-between px-8 py-10 lg:flex lg:px-14 lg:py-14">
-      <div class="flex items-center justify-between">
-        <div class="flex items-center gap-3">
-          <img :src="logoUrl" alt="Nudg" class="h-8 w-8 rounded-lg" />
-          <span class="text-lg font-semibold tracking-tight text-white">Nudg</span>
+  <div class="flex h-dvh flex-col bg-surface-gray-1">
+    <header class="flex h-12 shrink-0 items-center gap-2 border-b border-outline-gray-2 bg-surface-base px-4 sm:px-6">
+      <img :src="logoUrl" alt="" class="size-6" />
+      <span class="font-semibold text-ink-gray-9">Nudg</span>
+    </header>
+    <main class="min-h-0 flex-1 overflow-y-auto px-4 py-8 sm:py-14">
+      <div class="mx-auto max-w-lg space-y-5">
+        <div class="space-y-2">
+          <p class="text-sm text-ink-gray-6">Step 1 of 2</p>
+          <h1 class="text-2xl font-semibold text-ink-gray-9">Set up your company</h1>
+          <p class="text-sm text-ink-gray-6">Create the workspace for your team.</p>
         </div>
-        <span class="inline-flex items-center gap-1.5 rounded-full border border-white/10 bg-white/5 px-3 py-1 text-[11px] font-medium text-nudg-dark-muted">
-          <span class="bg-nudg-accent h-1.5 w-1.5 animate-pulse rounded-full" />
-          Organization Setup
-        </span>
-      </div>
-
-      <div class="my-12 max-w-md space-y-6">
-        <div class="space-y-3">
-          <p class="text-nudg-accent text-xs font-medium uppercase tracking-widest">
-            Workspace Onboarding
-          </p>
-          <h1 class="text-3xl font-semibold leading-tight tracking-tight text-white sm:text-4xl">
-            Tell us about your organization.
-          </h1>
-          <p class="text-nudg-dark-muted text-sm leading-relaxed">
-            Your company workspace keeps all WhatsApp Business numbers, Website Live Chat widgets, templates, and team
-            permissions isolated in one place.
-          </p>
-        </div>
-
-        <ul class="text-nudg-dark-muted space-y-3 text-sm">
-          <li class="flex items-start gap-2.5">
-            <span class="bg-nudg-accent mt-1.5 h-1.5 w-1.5 shrink-0 rounded-full" />
-            <span>Multi-account WhatsApp &amp; Web Chat inbox with per-company isolation.</span>
-          </li>
-          <li class="flex items-start gap-2.5">
-            <span class="bg-nudg-accent mt-1.5 h-1.5 w-1.5 shrink-0 rounded-full" />
-            <span>Two-way Meta Commerce catalogs, template studio, and interactive Flows.</span>
-          </li>
-        </ul>
-      </div>
-
-      <p class="text-nudg-dark-subtle text-xs">
-        Powered by Frappe Framework
-      </p>
-    </div>
-
-    <!-- Right: Post-Signup Organization Setup -->
-    <div class="bg-nudg-hero flex items-center justify-center px-6 py-10 sm:px-12">
-      <div class="nudg-fade-up w-full max-w-md space-y-6 rounded-2xl border border-outline-gray-2 bg-surface-white p-7 shadow-sm">
-        <div class="flex items-center gap-2.5 lg:hidden">
-          <img :src="logoUrl" alt="Nudg" class="h-7 w-7 rounded-lg" />
-          <span class="text-base font-semibold tracking-tight text-ink-gray-9">Nudg</span>
-        </div>
-
-        <div class="space-y-1">
-          <h2 class="text-2xl font-semibold text-ink-gray-9">Set up your organization</h2>
-          <p class="text-sm text-ink-gray-6">
-            Add your company details before connecting WhatsApp numbers or chat widgets.
-          </p>
-        </div>
-
-        <div
-          v-if="error"
-          class="rounded-lg border border-red-200 bg-red-50 px-3 py-2 text-xs text-red-800"
-        >
-          {{ error }}
-        </div>
-
-        <form class="space-y-4" @submit.prevent="submitCompany">
-          <FormControl
-            v-model="form.company_name"
-            type="text"
-            label="Company name"
-            placeholder="Acme Commerce"
-            required
-          />
-          <div class="grid grid-cols-1 gap-3 sm:grid-cols-2">
-            <FormControl
-              v-model="form.country"
-              type="select"
-              label="Country"
-              :options="countryOptions"
-            />
-            <FormControl
-              v-model="form.currency"
-              type="select"
-              label="Currency"
-              :options="currencyOptions"
-            />
+        <Alert v-if="error" theme="red" :title="error" />
+        <form class="space-y-4 rounded-4 border border-outline-gray-2 bg-surface-base p-4" @submit.prevent="submitCompany">
+          <FormControl v-model="form.company_name" label="Company name" placeholder="Sundarban Spices" required />
+          <div class="grid gap-3 sm:grid-cols-2">
+            <FormControl v-model="form.country" type="select" label="Country" :options="countryOptions" />
+            <FormControl v-model="form.timezone" label="Time zone" placeholder="Asia/Kolkata" />
           </div>
-          <div class="grid grid-cols-1 gap-3 sm:grid-cols-2">
-            <FormControl
-              v-model="form.timezone"
-              type="text"
-              label="Timezone"
-              placeholder="Asia/Kolkata"
-            />
-            <FormControl
-              v-model="form.industry"
-              type="text"
-              label="Industry"
-              placeholder="Retail / SaaS"
-            />
+          <details class="border-t border-outline-gray-2 pt-3">
+            <summary class="cursor-pointer text-sm font-medium text-ink-gray-8">Company details</summary>
+            <div class="mt-3 grid gap-3 sm:grid-cols-2">
+              <FormControl v-model="form.currency" type="select" label="Currency" :options="currencyOptions" />
+              <FormControl v-model="form.industry" label="Industry" />
+            </div>
+          </details>
+          <div class="flex justify-end">
+            <Button type="submit" variant="solid" theme="green" class="w-full sm:w-auto" label="Create company" :loading="busy" />
           </div>
-
-          <Button
-            variant="solid"
-            theme="green"
-            class="w-full"
-            size="md"
-            label="Create organization"
-            :loading="busy"
-            @click="submitCompany"
-          />
         </form>
       </div>
-    </div>
+    </main>
   </div>
 </template>

@@ -2,6 +2,7 @@
 import { computed, onMounted, ref, watch } from 'vue'
 import { Alert, Avatar, Badge, Button, call, Checkbox, Dialog, dialog, FormControl, ItemListRow, Password, TabButtons, TextInput, toast } from 'frappe-ui'
 import { NumberCard } from 'frappe-ui/charts'
+import AccountSelect from '@/components/AccountSelect.vue'
 import DeskCard from '@/components/desk/DeskCard.vue'
 import DeskEmpty from '@/components/desk/DeskEmpty.vue'
 import DeskPage from '@/components/desk/DeskPage.vue'
@@ -12,15 +13,20 @@ import { deleteQuickReply, listQuickReplies, saveQuickReply, updateWhatsappAccou
 import { isManager, useDesk } from '@/stores/desk'
 import { router } from '@/router'
 
+type SettingsTab = 'replies' | 'routing' | 'profile' | 'team'
+
+const props = defineProps<{ tab?: string | (string | null)[] | null }>()
 const desk = useDesk()
 const loading = ref(true)
 const error = ref<string | null>(null)
 const replies = ref<any[]>([])
-const activeTab = ref<'replies' | 'hours' | 'routing' | 'profile' | 'team'>('replies')
+const activeTab = ref<SettingsTab>('replies')
 const searchQuery = ref('')
 const isRefreshing = ref(false)
 const showCreateModal = ref(false)
 const copiedShortcut = ref<string | null>(null)
+let replyRequest = 0
+let teamRequest = 0
 
 // Team & Agents State
 export interface TeamMember {
@@ -175,8 +181,6 @@ function showToast(message: string, isError = false) {
   }
 }
 
-type SettingsTab = 'replies' | 'hours' | 'routing' | 'profile' | 'team'
-
 const tabOptions = computed(() => {
   const tabs: { value: SettingsTab; label: string; iconLeft: string }[] = [
     { value: 'replies', label: 'Quick Replies', iconLeft: 'lucide-message-square' },
@@ -191,9 +195,18 @@ const tabOptions = computed(() => {
   return tabs
 })
 
+watch([() => props.tab, tabOptions], ([tab, options]) => {
+  activeTab.value = options.find((option) => option.value === tab)?.value || 'replies'
+}, { immediate: true })
+
 function selectTab(value: string | number) {
-  activeTab.value = value as SettingsTab
-  if (value === 'team') loadTeamMembers()
+  const option = tabOptions.value.find((tab) => tab.value === value)
+  if (!option) return
+  activeTab.value = option.value
+  if (router.currentRoute.value.path === '/settings') {
+    const query = { ...router.currentRoute.value.query, tab: option.value === 'replies' ? undefined : option.value }
+    void router.replace({ query })
+  }
 }
 
 function statusTheme(label: string): 'green' | 'red' | 'gray' {
@@ -279,6 +292,7 @@ async function checkAccountHealth(retrySubscribe = false) {
 }
 
 async function load() {
+  const request = ++replyRequest
   loading.value = true
   error.value = null
   const isLive = Boolean(window.csrf_token)
@@ -287,9 +301,10 @@ async function load() {
       replies.value = fallbackQuickReplies
       return
     }
-    const result = await listQuickReplies(desk.account.value || undefined)
-    replies.value = result || []
+    const result = await listQuickReplies(currentAccount.value || undefined)
+    if (request === replyRequest) replies.value = result || []
   } catch (caught) {
+    if (request !== replyRequest) return
     if (!isLive) {
       replies.value = fallbackQuickReplies
     } else {
@@ -297,7 +312,7 @@ async function load() {
       toast.error(error.value)
     }
   } finally {
-    loading.value = false
+    if (request === replyRequest) loading.value = false
   }
 }
 
@@ -441,6 +456,8 @@ const mostUsedReply = computed(() => {
 })
 
 async function loadTeamMembers() {
+  if (!isManager.value) return
+  const request = ++teamRequest
   const isLive = Boolean(window.csrf_token)
   teamError.value = null
   if (!isLive) {
@@ -460,6 +477,7 @@ async function loadTeamMembers() {
       call('nudg.desk_api.list_team_members', { account }),
       call('nudg.desk_api.list_team_invitations', { account }),
     ])
+    if (request !== teamRequest) return
     teamMembers.value = Array.isArray(res) ? res : []
     pendingInvites.value = Array.isArray(invites) ? invites : []
     if (!Array.isArray(res)) {
@@ -467,12 +485,13 @@ async function loadTeamMembers() {
       toast.error(teamError.value)
     }
   } catch (caught) {
+    if (request !== teamRequest) return
     teamMembers.value = []
     pendingInvites.value = []
     teamError.value = errorText(caught)
     toast.error(teamError.value)
   } finally {
-    teamLoading.value = false
+    if (request === teamRequest) teamLoading.value = false
   }
 }
 
@@ -595,6 +614,13 @@ function removeReply() {
 watch(
   () => desk.account.value,
   () => {
+    replies.value = []
+    teamMembers.value = []
+    pendingInvites.value = []
+    showCreateModal.value = false
+    showAddMemberModal.value = false
+    showEditMemberModal.value = false
+    accountEditorOpen.value = false
     void load()
     void loadTeamMembers()
   },
@@ -610,6 +636,7 @@ onMounted(() => {
 <template>
   <DeskPage variant="scroll">
     <template #actions>
+      <AccountSelect inline />
       <Button
         variant="subtle"
         size="sm"
@@ -764,7 +791,7 @@ onMounted(() => {
         </DeskCard>
 
         <DeskCard>
-          <div class="mb-3 flex h-9 w-9 items-center justify-center rounded-lg bg-emerald-50 text-emerald-600">
+          <div class="mb-3 flex h-9 w-9 items-center justify-center rounded-lg bg-surface-green-1 text-ink-green-7">
             <span class="lucide-shield-check size-5" />
           </div>
           <h3 class="text-sm font-semibold text-ink-gray-9">Agent Role & Permissions</h3>
@@ -846,7 +873,7 @@ onMounted(() => {
 
           <div>
             <span class="font-semibold text-ink-gray-5">Meta Messaging Tier</span>
-            <p class="mt-1 text-emerald-700 font-bold">Tier 1 · 10,000 unique recipients / 24h</p>
+            <p class="mt-1 text-ink-green-8 font-bold">Tier 1 · 10,000 unique recipients / 24h</p>
           </div>
 
           <div class="col-span-2">

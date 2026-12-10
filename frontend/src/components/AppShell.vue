@@ -3,7 +3,7 @@ import { computed, onMounted, onUnmounted, ref, watch } from 'vue'
 import { RouterLink, RouterView, useRoute, useRouter } from 'vue-router'
 import { useMediaQuery } from '@vueuse/core'
 import {
-  Avatar,
+  Alert,
   Badge,
   BottomSheet,
   Button,
@@ -11,30 +11,25 @@ import {
   DesktopShell,
   Dialog,
   KeyboardShortcutsDialog,
+  ItemListRow,
   MobileNav,
   MobileNavItem,
   MobileShell,
-  PageHeader,
-  Popover,
   Sidebar,
   SidebarHeader,
   SidebarItem,
-  SidebarRail,
-  SidebarRailItem,
   SidebarSection,
   TextInput,
   useKeyboardShortcut,
 } from 'frappe-ui'
-import type { DropdownOptions } from 'frappe-ui'
+import WorkspaceHeader from '@/components/WorkspaceHeader.vue'
+import UserProfileMenu from '@/components/UserProfileMenu.vue'
 import DeskGate from '@/components/DeskGate.vue'
 import EmbeddedSignup from '@/components/EmbeddedSignup.vue'
 import ManualConnectDialog from '@/components/ManualConnectDialog.vue'
-import NudgSettingsDialog, { type SettingsDialogTab } from '@/components/NudgSettingsDialog.vue'
-import EmptyState from '@/components/EmptyState.vue'
 import { isManager, useDesk } from '@/stores/desk'
-import { shellNav } from '@/router'
+import { navGroups, shellNav } from '@/router'
 import { canOpenContacts } from '@/utils/directoryAccess'
-import { sessionFullName, sessionUser as readSessionUser, sessionUserImage } from '@/utils/frappeSession'
 import logoUrl from '@/assets/logo.svg'
 
 const desk = useDesk()
@@ -49,8 +44,6 @@ if (typeof localStorage !== 'undefined') {
 }
 
 const sessionLive = Boolean(window.csrf_token)
-const sessionUser = readSessionUser()
-const sessionSite = window.sitename || ''
 
 import {
   capabilities,
@@ -58,107 +51,16 @@ import {
   workspaceChannels,
 } from '@/stores/channels'
 
-const channelsExpanded = ref(true)
-
-async function loadWorkspaceChannels() {
-  await refreshWorkspaceChannels()
-}
-
-const visibleNav = computed(() =>
-  shellNav.filter((link) => {
-    if (link.managerOnly && !isManager.value) return false
-    if (link.requiresDirectory && !canOpenContacts()) return false
-    return true
-  }),
-)
-
-const messagingNav = computed(() =>
-  visibleNav.value.filter((link) => ['/', '/conversations', '/contacts'].includes(link.to)),
-)
-const studioNav = computed(() =>
-  visibleNav.value.filter((link) => {
-    if (!['/marketing', '/catalogs', '/template-studio'].includes(link.to)) return false
-    if (!capabilities.value.whatsapp) return false
-    return true
-  }),
-)
-const operationsNav = computed(() => {
-  const base = visibleNav.value.filter((link) => {
-    if (link.to === '/automation' && !capabilities.value.whatsapp) return false
-    return ['/analytics', '/integrations', '/automation'].includes(link.to)
-  })
-  if (isManager.value) {
-    return [
-      ...base,
-      { to: '/external-sites', label: 'External Sites', icon: 'lucide-globe' },
-      ...(capabilities.value.whatsapp || capabilities.value.web_widget
-        ? [{ to: '/logs', label: 'Logs', icon: 'lucide-scroll-text' }]
-        : []),
-    ]
-  }
-  return base
-})
-
-type NavDomain = 'messaging' | 'studio' | 'operations'
-
-const domainForRoute = computed<NavDomain>(() => {
-  const p = route.path
-  if (['/marketing', '/catalogs', '/template-studio'].some((r) => p.startsWith(r))) {
-    return 'studio'
-  }
-  if (['/analytics', '/integrations', '/external-sites', '/automation', '/logs'].some((r) => p.startsWith(r))) {
-    return 'operations'
-  }
-  return 'messaging'
-})
-
-const selectedDomain = ref<NavDomain>(domainForRoute.value)
-watch(domainForRoute, (next) => {
-  selectedDomain.value = next
-})
-
-const domainGroups = computed(() =>
-  [
-    {
-      id: 'messaging' as const,
-      label: 'Messaging',
-      icon: 'lucide-message-square',
-      items: messagingNav.value,
-      badge: unreadConversationsCount.value || undefined,
-    },
-    {
-      id: 'studio' as const,
-      label: 'Growth & Studio',
-      icon: 'lucide-sparkles',
-      items: studioNav.value,
-      badge: undefined,
-    },
-    {
-      id: 'operations' as const,
-      label: 'Operations',
-      icon: 'lucide-bar-chart-2',
-      items: operationsNav.value,
-      badge: undefined,
-    },
-  ].filter((g) => g.items.length > 0),
-)
-
-const activeDomainGroup = computed(
-  () => domainGroups.value.find((g) => g.id === selectedDomain.value) || domainGroups.value[0],
-)
-
-function selectDomain(group: (typeof domainGroups.value)[number]) {
-  selectedDomain.value = group.id
-  if (sidebarCollapsed.value) {
-    sidebarCollapsed.value = false
-  }
-  const alreadyInGroup = group.items.some((item) => isActive(item.to))
-  if (!alreadyInGroup && group.items[0]) {
-    void router.push(group.items[0].to)
-  }
-}
-
-const railAccounts = computed(() => desk.inbox.value?.accounts || [])
+const visibleNav = computed(() => shellNav.filter((link) =>
+  (!link.managerOnly || isManager.value) &&
+  (!link.whatsappOnly || capabilities.value.whatsapp) &&
+  (!link.channelTool || capabilities.value[link.channelTool]) &&
+  (!link.requiresDirectory || canOpenContacts()),
+))
+const groups = computed(() => navGroups.map((label) => ({
+  label,
+  links: visibleNav.value.filter((link) => link.group === label),
+})).filter((group) => group.links.length))
 
 const unreadConversationsCount = computed(() => {
   const rows = desk.inbox.value?.conversations || []
@@ -168,7 +70,23 @@ const unreadConversationsCount = computed(() => {
 })
 
 const accounts = ref<Array<{ name: string; account_name: string }>>([])
-const selectedAccountLabel = computed(() => {
+const whatsappLocked = computed(() => route.meta.channelTool
+  ? !capabilities.value[route.meta.channelTool]
+  : Boolean(route.meta.whatsappOnly && !capabilities.value.whatsapp),
+)
+const companyName = computed(() => window.companies?.[0] || 'Workspace')
+const headerScopeLabel = computed(() => {
+  if (route.path === '/conversations') {
+    const type = route.query.channel
+    if (type !== 'whatsapp' && type !== 'web_widget') return ''
+    return workspaceChannels.value.find((channel) => channel.channel_type === type && channel.id === route.query.id)?.label
+      || (type === 'whatsapp' ? 'WhatsApp' : 'Website chat')
+  }
+  if (
+    !route.meta.whatsappOnly &&
+    !['/conversations', '/contacts', '/analytics', '/logs', '/external-sites', '/settings'].includes(route.path)
+  ) return ''
+
   const selected = desk.account.value
   if (!selected || selected === 'all') return ''
   const fromInbox = desk.inbox.value?.accounts?.find((row) => row.name === selected)
@@ -203,54 +121,8 @@ async function loadAccounts() {
   }
 }
 
-async function signOut() {
-  try {
-    await call('logout')
-  } finally {
-    window.location.href = '/login'
-  }
-}
-
 const title = computed(() => route.meta.title || 'Nudg')
-const breadcrumb = computed(() => route.meta.parent || null)
-const userLabel = sessionLive ? sessionFullName() || sessionUser || 'Signed in' : 'Local preview'
-const userImage = sessionLive ? sessionUserImage() || undefined : undefined
-
-const userMenu = computed<DropdownOptions>(() =>
-  sessionLive
-    ? [
-        {
-          group: 'Session',
-          hideLabel: true,
-          options: [
-            { label: sessionUser || 'Signed in', description: 'Session user', disabled: true },
-            ...(desk.account.value && selectedAccountLabel.value
-              ? [{ label: selectedAccountLabel.value, description: 'Account', disabled: true }]
-              : []),
-            ...(sessionSite ? [{ label: sessionSite, description: 'Site', disabled: true }] : []),
-            {
-              label: 'Sign out',
-              onClick: () => {
-                void signOut()
-              },
-            },
-          ],
-        },
-      ]
-    : [
-        {
-          group: 'Session',
-          hideLabel: true,
-          options: [
-            {
-              label: 'Not signed in',
-              description: 'Open the desk on a Frappe site to use your session.',
-              disabled: true,
-            },
-          ],
-        },
-      ],
-)
+const breadcrumb = computed(() => route.meta.parent)
 
 function isActive(path: string) {
   if (path === '/') return route.path === '/'
@@ -259,24 +131,15 @@ function isActive(path: string) {
 
 const showAccountModal = ref(false)
 const showCredentialsModal = ref(false)
-const settingsOpen = ref(false)
-const settingsTab = ref<SettingsDialogTab>('profile')
 const shortcutsOpen = ref(false)
 const quickJumpOpen = ref(false)
 const quickJumpQuery = ref('')
 const moreOpen = ref(false)
 const keyboardOpen = ref(false)
 
-function openSettings(tab: SettingsDialogTab = 'profile') {
-  settingsTab.value = tab
-  settingsOpen.value = true
-  moreOpen.value = false
-}
-
 const quickJumpResults = computed(() => {
   const q = quickJumpQuery.value.trim().toLowerCase()
   const navMatches = visibleNav.value
-    .filter((item) => item.to !== '/settings')
     .filter((item) => !q || item.label.toLowerCase().includes(q))
     .map((item) => ({
       id: `nav:${item.to}`,
@@ -312,20 +175,14 @@ const quickJumpResults = computed(() => {
   return [...convMatches, ...navMatches]
 })
 
-const workspaceMenu = computed<DropdownOptions>(() => {
-  const accountOptions = railAccounts.value.map((acc) => ({
-    label: acc.account_name || acc.name,
-    description: acc.is_default ? 'Default number' : acc.status || 'Active',
-    onClick: () => {
-      void desk.setAccount(acc.name)
-    },
-  }))
-  return accountOptions.length
-    ? [{ group: 'WhatsApp Accounts', options: accountOptions }]
-    : []
+// Global keyboard shortcuts (automatically surfaced in KeyboardShortcutsDialog)
+useKeyboardShortcut({
+  combo: 'Mod+Shift+Comma',
+  description: 'Open Profile',
+  group: 'Navigation',
+  handler: () => void router.push('/profile'),
 })
 
-// Global keyboard shortcuts (automatically surfaced in KeyboardShortcutsDialog)
 useKeyboardShortcut({
   combo: 'Mod+K',
   description: 'Quick jump to chat or page',
@@ -377,12 +234,10 @@ function syncKeyboard() {
   keyboardOpen.value = Boolean(viewport && window.innerHeight - viewport.height > 120)
 }
 
-const mobilePrimaryTo = ['/', '/conversations', '/template-studio', '/analytics']
+const mobilePrimaryTo = ['/', '/conversations']
 const mobileShort: Record<string, string> = {
   '/': 'Home',
   '/conversations': 'Inbox',
-  '/template-studio': 'Templates',
-  '/analytics': 'Insights',
 }
 const mobilePrimary = computed(() =>
   mobilePrimaryTo
@@ -390,7 +245,7 @@ const mobilePrimary = computed(() =>
     .filter((link): link is (typeof visibleNav.value)[number] => Boolean(link)),
 )
 const mobileMore = computed(() =>
-  visibleNav.value.filter((link) => !mobilePrimaryTo.includes(link.to) && link.to !== '/settings'),
+  visibleNav.value.filter((link) => !mobilePrimaryTo.includes(link.to) && link.to !== '/profile'),
 )
 
 watch(
@@ -414,12 +269,12 @@ async function onManualConnected() {
 
 function onChannelsUpdated() {
   void loadAccounts()
-  void loadWorkspaceChannels()
+  void refreshWorkspaceChannels()
 }
 
 onMounted(() => {
   void loadAccounts()
-  void loadWorkspaceChannels()
+  void refreshWorkspaceChannels()
   syncKeyboard()
   window.visualViewport?.addEventListener('resize', syncKeyboard)
   window.addEventListener('nudg:channels-updated', onChannelsUpdated)
@@ -438,272 +293,71 @@ onUnmounted(() => {
   >
     <!-- Desktop Shell: Fixed SidebarRail (Domain Icons + Search + Profile) + Collapsible Domain Sidebar -->
     <DesktopShell v-if="isDesktop" :scroll="false">
-      <template #rail>
-        <SidebarRail class="border-r border-outline-gray-2">
-          <SidebarRailItem label="Nudg Home" route="/" :active="route.path === '/'">
-            <img :src="logoUrl" alt="Nudg" class="size-5 rounded" />
-          </SidebarRailItem>
-
-          <SidebarRailItem
-            variant="ghost"
-            label="Search"
-            description="⌘K"
-            icon="lucide-search"
-            :active="quickJumpOpen"
-            @click="() => { quickJumpQuery = ''; quickJumpOpen = true }"
-          />
-
-          <div class="my-1.5 h-px w-5 bg-outline-gray-2" />
-
-          <!-- Fixed Main Domain Icons (Messaging, Growth & Studio, Operations) -->
-          <div class="flex flex-col items-center gap-1.5">
-            <SidebarRailItem
-              v-for="group in domainGroups"
-              :key="group.id"
-              variant="ghost"
-              :label="group.label"
-              :icon="group.icon"
-              :active="selectedDomain === group.id"
-              :badge="group.badge"
-              badge-style="count"
-              @click="selectDomain(group)"
-            />
-          </div>
-
-          <!-- Bottom Profile Avatar Popover -->
-          <div class="mt-auto flex flex-col items-center gap-1.5">
-            <Popover side="right" align="end">
-              <template #trigger="{ open: profileOpen }">
-                <button type="button" class="rounded-md focus:outline-none">
-                  <SidebarRailItem
-                    variant="ghost"
-                    :label="userLabel"
-                    :active="profileOpen || settingsOpen"
-                  >
-                    <Avatar :label="userLabel" :image="userImage" size="sm" />
-                  </SidebarRailItem>
-                </button>
-              </template>
-              <template #default="{ close }">
-                <div class="w-60 overflow-hidden rounded-lg bg-surface-base text-sm">
-                  <div class="flex items-center gap-3 border-b border-outline-gray-1 px-3 py-2.5">
-                    <div class="relative shrink-0">
-                      <Avatar :label="userLabel" :image="userImage" size="md" />
-                      <span
-                        v-if="sessionLive"
-                        class="absolute -bottom-0.5 -right-0.5 size-2.5 rounded-full bg-emerald-500 ring-2 ring-white"
-                      />
-                    </div>
-                    <div class="min-w-0 flex-1">
-                      <p class="truncate font-semibold text-ink-gray-9">{{ userLabel }}</p>
-                      <p class="truncate text-xs text-ink-gray-5">{{ sessionSite || 'Nudg Workspace' }}</p>
-                    </div>
-                  </div>
-
-                  <div class="border-b border-outline-gray-1 p-1">
-                    <button
-                      type="button"
-                      class="flex w-full items-center gap-2.5 rounded-md px-2.5 py-2 text-left text-ink-gray-8 hover:bg-surface-gray-2"
-                      @click="() => { close(); openSettings('profile') }"
-                    >
-                      <span class="lucide-settings size-4 text-ink-gray-6" aria-hidden="true" />
-                      <span>Settings</span>
-                    </button>
-                    <button
-                      type="button"
-                      class="flex w-full items-center gap-2.5 rounded-md px-2.5 py-2 text-left text-ink-gray-8 hover:bg-surface-gray-2"
-                      @click="() => { close(); shortcutsOpen = true }"
-                    >
-                      <span class="lucide-keyboard size-4 text-ink-gray-6" aria-hidden="true" />
-                      <span>Keyboard shortcuts</span>
-                    </button>
-                    <button
-                      v-if="isManager"
-                      type="button"
-                      class="flex w-full items-center gap-2.5 rounded-md px-2.5 py-2 text-left text-ink-gray-8 hover:bg-surface-gray-2"
-                      @click="() => { close(); showAccountModal = true }"
-                    >
-                      <span class="lucide-plus-circle size-4 text-ink-gray-6" aria-hidden="true" />
-                      <span>Connect WhatsApp</span>
-                    </button>
-                  </div>
-
-                  <div v-if="sessionLive" class="p-1">
-                    <button
-                      type="button"
-                      class="flex w-full items-center gap-2.5 rounded-md px-2.5 py-2 text-left font-medium text-red-600 hover:bg-red-50"
-                      @click="() => { close(); void signOut() }"
-                    >
-                      <span class="lucide-log-out size-4" aria-hidden="true" />
-                      <span>Log out</span>
-                    </button>
-                  </div>
-                </div>
-              </template>
-            </Popover>
-          </div>
-        </SidebarRail>
-      </template>
-
       <template #sidebar>
-        <div class="relative flex h-full shrink-0">
-          <Sidebar
-            v-model:collapsed="sidebarCollapsed"
-            aria-label="Nudg"
-            width="11.25rem"
-            collapsed-width="0px"
-            :class="sidebarCollapsed ? 'border-r-0' : 'border-r border-outline-gray-2'"
-          >
-            <SidebarHeader
-              :title="activeDomainGroup?.label || 'Nudg'"
-              subtitle="Workspace"
-            />
-
-            <div class="min-h-0 flex-1 overflow-y-auto px-2 pt-1">
-              <SidebarSection v-if="activeDomainGroup">
-                <template v-for="link in activeDomainGroup.items" :key="link.to">
-                  <div v-if="link.to === '/conversations' && activeDomainGroup.id === 'messaging'">
-                    <SidebarItem
-                      :label="link.label"
-                      :icon="link.icon"
-                      :route="link.to"
-                      :active="isActive(link.to) && !route.query.channel"
-                    >
-                      <template #suffix>
-                        <div class="flex items-center gap-1">
-                          <Badge
-                            v-if="unreadConversationsCount > 0"
-                            theme="green"
-                            variant="subtle"
-                            size="sm"
-                            :label="unreadConversationsCount"
-                          />
-                          <button
-                            v-if="workspaceChannels.length"
-                            type="button"
-                            class="rounded p-0.5 text-ink-gray-5 hover:bg-surface-gray-3 hover:text-ink-gray-9"
-                            :aria-label="channelsExpanded ? 'Collapse channels' : 'Expand channels'"
-                            @click.prevent.stop="channelsExpanded = !channelsExpanded"
-                          >
-                            <span
-                              class="size-3.5 block transition-transform"
-                              :class="channelsExpanded ? 'lucide-chevron-down' : 'lucide-chevron-right'"
-                              aria-hidden="true"
-                            />
-                          </button>
-                        </div>
-                      </template>
-                    </SidebarItem>
-
-                    <div v-if="channelsExpanded && workspaceChannels.length" class="ml-3 mt-0.5 border-l border-outline-gray-2 pl-2 space-y-0.5">
-                      <SidebarItem
-                        v-for="ch in workspaceChannels"
-                        :key="`${ch.channel_type}:${ch.id}`"
-                        :label="ch.label"
-                        :icon="ch.icon"
-                        :route="`/conversations?channel=${encodeURIComponent(ch.channel_type)}&id=${encodeURIComponent(ch.id)}`"
-                        :active="route.path === '/conversations' && route.query.channel === ch.channel_type && route.query.id === ch.id"
-                      >
-                        <template v-if="ch.unread_count > 0" #suffix>
-                          <Badge theme="green" variant="subtle" size="sm" :label="ch.unread_count" />
-                        </template>
-                      </SidebarItem>
-                      <SidebarItem
-                        v-if="isManager"
-                        label="Add channel"
-                        icon="lucide-plus"
-                        route="/integrations"
-                      />
-                    </div>
-                  </div>
-
-                  <SidebarItem
-                    v-else
-                    :label="link.label"
-                    :icon="link.icon"
-                    :route="link.to"
-                    :active="isActive(link.to)"
-                  />
+        <Sidebar
+          v-model:collapsed="sidebarCollapsed"
+          id="nudg-domain-sidebar"
+          aria-label="Nudg"
+          width="14rem"
+          collapsed-width="0px"
+          :inert="sidebarCollapsed"
+          class="border-r border-outline-gray-2"
+        >
+          <RouterLink to="/" class="flex items-center gap-2 px-4 pb-2 pt-4">
+            <img :src="logoUrl" alt="" class="size-6 rounded" />
+            <span class="font-semibold text-ink-gray-9">Nudg</span>
+          </RouterLink>
+          <SidebarHeader :title="companyName" subtitle="Workspace" />
+          <div class="px-3 pb-3">
+            <Button variant="outline" label="Search" icon-left="lucide-search" class="w-full !justify-start" @click="quickJumpQuery = ''; quickJumpOpen = true" />
+          </div>
+          <div class="min-h-0 flex-1 space-y-3 overflow-y-auto px-3">
+            <SidebarSection v-for="group in groups" :key="group.label" :label="group.label">
+              <SidebarItem v-for="link in group.links" :key="link.to" :label="link.label" :icon="link.icon" :route="link.to" :active="isActive(link.to)">
+                <template v-if="link.to === '/conversations' && unreadConversationsCount > 0" #suffix>
+                  <Badge variant="subtle" size="sm" :label="unreadConversationsCount" />
                 </template>
-              </SidebarSection>
-            </div>
-          </Sidebar>
-
-          <button
-            type="button"
-            class="group/edge absolute inset-y-0 -right-1 z-20 flex w-2 items-center justify-center focus:outline-none"
-            :class="sidebarCollapsed ? 'cursor-e-resize' : 'cursor-w-resize'"
-            :aria-label="sidebarCollapsed ? 'Expand sidebar' : 'Collapse sidebar'"
-            :title="sidebarCollapsed ? 'Expand sidebar (⌘B)' : 'Collapse sidebar (⌘B)'"
-            @click="sidebarCollapsed = !sidebarCollapsed"
-          >
-            <span class="h-full w-0.5 bg-transparent transition-colors group-hover/edge:bg-outline-gray-3" />
-            <span
-              class="absolute bottom-10 grid size-6 place-items-center rounded-full border border-outline-gray-2 bg-surface-base text-ink-gray-6 opacity-0 shadow-sm transition-opacity group-hover/edge:opacity-100 group-focus-visible/edge:opacity-100 hover:text-ink-gray-9"
-            >
-              <span
-                class="lucide-chevron-left size-3.5 transition-transform duration-200"
-                :class="sidebarCollapsed ? 'rotate-180' : ''"
-                aria-hidden="true"
-              />
-            </span>
-          </button>
-        </div>
+              </SidebarItem>
+            </SidebarSection>
+          </div>
+          <div class="flex items-center gap-2 border-t border-outline-gray-2 p-2">
+            <UserProfileMenu
+              side="right" workspace :connect-whatsapp="isManager"
+              @profile="router.push('/profile')" @shortcuts="shortcutsOpen = true" @connect="showAccountModal = true"
+            />
+            <RouterLink to="/profile" class="text-sm text-ink-gray-8">Profile</RouterLink>
+          </div>
+        </Sidebar>
       </template>
 
-      <PageHeader>
-        <div class="min-w-0 flex-1">
-          <nav v-if="breadcrumb" aria-label="Breadcrumb" class="mb-0.5">
-            <ol class="flex min-w-0 items-center gap-1 text-xs text-ink-gray-6">
-              <li>
-                <RouterLink
-                  :to="breadcrumb.to"
-                  class="rounded hover:text-ink-gray-9 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-outline-green-3"
-                >
-                  {{ breadcrumb.label }}
-                </RouterLink>
-              </li>
-              <li aria-hidden="true">/</li>
-              <li class="truncate font-medium text-ink-gray-8" aria-current="page">{{ title }}</li>
-            </ol>
-          </nav>
-          <h1 class="truncate text-base font-semibold text-ink-gray-9">{{ title }}</h1>
-        </div>
-
-        <div class="ml-auto flex shrink-0 items-center gap-2">
-          <Badge
-            v-if="selectedAccountLabel"
-            theme="green"
-            variant="subtle"
-            size="md"
-            :label="selectedAccountLabel"
+      <WorkspaceHeader :title="title" :parent="breadcrumb" :scope-label="headerScopeLabel">
+        <template #leading>
+          <Button
+            variant="ghost"
+            size="sm"
+            :icon="sidebarCollapsed ? 'lucide-panel-left-open' : 'lucide-panel-left-close'"
+            :aria-label="sidebarCollapsed ? 'Expand sidebar' : 'Collapse sidebar'"
+            :aria-expanded="!sidebarCollapsed"
+            aria-controls="nudg-domain-sidebar"
+            @click="sidebarCollapsed = !sidebarCollapsed"
           />
-          <Popover align="end">
-            <template #trigger>
-              <Button variant="ghost" icon="lucide-bell" aria-label="Notifications" />
-            </template>
-            <div class="w-72">
-              <p class="px-3 pt-3 text-sm font-medium text-ink-gray-8">Notifications</p>
-              <EmptyState
-                compact
-                title="Notifications are not available yet"
-                description="This desk does not have a notification feed."
-              />
-            </div>
-          </Popover>
-        </div>
-      </PageHeader>
+        </template>
+      </WorkspaceHeader>
 
       <div
         v-if="route.meta.desk && desk.mode.value === 'sample'"
-        class="flex shrink-0 flex-wrap items-center justify-between gap-2 border-b border-amber-200 bg-amber-50/80 px-4 py-1.5 text-xs text-amber-800"
+        class="flex shrink-0 flex-wrap items-center justify-between gap-2 border-b border-outline-amber-2 bg-surface-amber-1 px-4 py-1.5 text-xs text-ink-amber-7"
       >
         <span><strong>Preview Mode</strong> · Sample data shown. Connect a channel in Get Started to go live.</span>
       </div>
 
       <main class="min-h-0 min-w-0 flex-1 overflow-hidden">
         <RouterView v-slot="{ Component, route: viewRoute }">
-          <DeskGate v-if="viewRoute.meta.desk">
+          <div v-if="whatsappLocked" class="mx-auto max-w-lg space-y-4 p-5">
+              <Alert theme="gray" :title="`WhatsApp is needed for ${title}`" :description="isManager ? 'Connect a WhatsApp Business number to use this feature.' : 'Ask your workspace manager to connect and assign you a WhatsApp number.'" />
+              <Button v-if="isManager" route="/integrations?tab=whatsapp" variant="solid" theme="green" label="Connect WhatsApp" />
+            </div>
+            <DeskGate v-else-if="viewRoute.meta.desk">
             <component :is="Component" />
           </DeskGate>
           <component :is="Component" v-else />
@@ -713,45 +367,28 @@ onUnmounted(() => {
 
     <!-- Mobile Shell: separate MobileShell + MobileNav + BottomSheet -->
     <MobileShell v-else>
-      <PageHeader>
-        <div class="min-w-0 flex-1">
-          <nav v-if="breadcrumb" aria-label="Breadcrumb" class="mb-0.5">
-            <ol class="flex min-w-0 items-center gap-1 text-xs text-ink-gray-6">
-              <li>
-                <RouterLink :to="breadcrumb.to" class="rounded hover:text-ink-gray-9">
-                  {{ breadcrumb.label }}
-                </RouterLink>
-              </li>
-              <li aria-hidden="true">/</li>
-              <li class="truncate font-medium text-ink-gray-8" aria-current="page">{{ title }}</li>
-            </ol>
-          </nav>
-          <h1 class="truncate text-base font-semibold text-ink-gray-9">{{ title }}</h1>
-        </div>
-
-        <div class="ml-auto flex shrink-0 items-center gap-2">
-          <Button
-            variant="ghost"
-            size="sm"
-            icon="lucide-settings"
-            class="shrink-0"
-            aria-label="Open Settings"
-            @click="openSettings('profile')"
-          />
-        </div>
-      </PageHeader>
+      <WorkspaceHeader
+        v-if="route.path !== '/profile'"
+        :title="title"
+        :parent="breadcrumb"
+        :scope-label="headerScopeLabel"
+      />
 
       <div class="flex h-full min-h-0 flex-col overflow-hidden">
         <div
           v-if="route.meta.desk && desk.mode.value === 'sample'"
-          class="flex shrink-0 flex-wrap items-center justify-between gap-2 border-b border-amber-200 bg-amber-50/80 px-4 py-1.5 text-xs text-amber-800"
+          class="flex shrink-0 flex-wrap items-center justify-between gap-2 border-b border-outline-amber-2 bg-surface-amber-1 px-4 py-1.5 text-xs text-ink-amber-7"
         >
           <span><strong>Preview Mode</strong> · Sample data shown.</span>
         </div>
 
         <main class="min-h-0 min-w-0 flex-1 overflow-hidden">
           <RouterView v-slot="{ Component, route: viewRoute }">
-            <DeskGate v-if="viewRoute.meta.desk">
+            <div v-if="whatsappLocked" class="mx-auto max-w-lg space-y-4 p-5">
+              <Alert theme="gray" :title="`WhatsApp is needed for ${title}`" :description="isManager ? 'Connect a WhatsApp Business number to use this feature.' : 'Ask your workspace manager to connect and assign you a WhatsApp number.'" />
+              <Button v-if="isManager" route="/integrations?tab=whatsapp" variant="solid" theme="green" label="Connect WhatsApp" />
+            </div>
+            <DeskGate v-else-if="viewRoute.meta.desk">
               <component :is="Component" />
             </DeskGate>
             <component :is="Component" v-else />
@@ -770,45 +407,38 @@ onUnmounted(() => {
             :active="isActive(link.to)"
           />
           <MobileNavItem
+            label="Search"
+            icon="lucide-search"
+            :active="quickJumpOpen"
+            @click="quickJumpQuery = ''; quickJumpOpen = true"
+          />
+          <MobileNavItem
             label="More"
             icon="lucide-ellipsis"
             :active="moreOpen || mobileMore.some((link) => isActive(link.to))"
             @click="moreOpen = true"
           />
+          <MobileNavItem label="Profile" icon="lucide-user" route="/profile" :active="isActive('/profile')" />
         </MobileNav>
       </template>
 
       <BottomSheet v-model:open="moreOpen" title="More">
-        <div class="divide-y divide-outline-gray-1 pb-[max(1rem,env(safe-area-inset-bottom))]">
-          <RouterLink
-            v-for="link in mobileMore"
-            :key="link.to"
-            :to="link.to"
-            class="flex min-h-12 items-center gap-3 px-5 py-3 text-sm font-medium text-ink-gray-8 hover:bg-surface-gray-1"
-            :class="isActive(link.to) ? 'bg-surface-gray-2 text-ink-gray-9' : ''"
-            @click="moreOpen = false"
-          >
-            <span :class="[link.icon, 'size-4 shrink-0 text-ink-gray-6']" aria-hidden="true" />
-            <span class="truncate">{{ link.label }}</span>
-          </RouterLink>
-          <button
-            type="button"
-            class="flex min-h-12 w-full items-center gap-3 px-5 py-3 text-left text-sm font-medium text-ink-gray-8 hover:bg-surface-gray-1"
-            @click="openSettings('replies')"
-          >
-            <span class="lucide-settings size-4 shrink-0 text-ink-gray-6" aria-hidden="true" />
-            <span>Settings</span>
-          </button>
+        <div class="space-y-4 px-4 pb-5">
+          <section v-for="group in groups" :key="group.label">
+            <h2 class="mb-1 px-2 text-sm font-medium text-ink-gray-6">{{ group.label }}</h2>
+            <div class="divide-y divide-outline-gray-1 rounded-4 border border-outline-gray-2">
+              <ItemListRow
+                v-for="link in group.links" :key="link.to" :as="RouterLink" :to="link.to"
+                :active="isActive(link.to)" size="lg" class="min-h-12" @click="moreOpen = false"
+              >
+                <template #prefix><span :class="link.icon" class="size-4" aria-hidden="true" /></template>
+                {{ link.label }}
+              </ItemListRow>
+            </div>
+          </section>
         </div>
       </BottomSheet>
     </MobileShell>
-
-    <!-- Settings Dialog (Mod+Shift+,) -->
-    <NudgSettingsDialog
-      v-model:open="settingsOpen"
-      v-model:tab="settingsTab"
-      @connect-account="() => { settingsOpen = false; showAccountModal = true }"
-    />
 
     <!-- Quick Jump / Search Dialog (Mod+K) -->
     <Dialog v-model="quickJumpOpen" title="Quick Jump" size="lg">

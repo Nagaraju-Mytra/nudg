@@ -1,14 +1,16 @@
 <script setup lang="ts">
 import { computed, onMounted, onUnmounted, ref, watch } from 'vue'
 import { Avatar, Badge, Button, Dropdown, Select, TextInput, call, toast } from 'frappe-ui'
-import { onDeskEvent } from '@/socket'
+import { offDeskEvent, onDeskEvent } from '@/socket'
+import { errorText } from '@/utils/errors'
 
 const props = defineProps<{
   conversationName?: string | null
 }>()
+const emit = defineEmits<{ back: [] }>()
 
 function errMsg(err: unknown): string {
-  return err instanceof Error ? err.message : String(err || 'Something went wrong.')
+  return errorText(err, 'Something went wrong.')
 }
 
 interface WebConversation {
@@ -37,7 +39,7 @@ interface WebMessage {
 const statusFilter = ref<'all' | 'Open' | 'Pending' | 'Snoozed' | 'Resolved'>('Open')
 const conversations = ref<WebConversation[]>([])
 const selected = ref<string>('')
-const thread = ref<{ conversation: WebConversation; contact: Record<string, any>; messages: WebMessage[] } | null>(null)
+const thread = ref<{ conversation: WebConversation; contact: Record<string, any>; messages: WebMessage[]; record_actions?: string[] } | null>(null)
 const replyText = ref('')
 const sending = ref(false)
 const loading = ref(true)
@@ -67,10 +69,10 @@ async function createCrmRecord(targetDoctype: 'Lead' | 'Issue') {
   }
 }
 
-const crmActionOptions = [
-  { label: 'Create Lead', icon: 'lucide-user-plus', onClick: () => void createCrmRecord('Lead') },
-  { label: 'Create Issue / Ticket', icon: 'lucide-ticket', onClick: () => void createCrmRecord('Issue') },
-]
+const crmActionOptions = computed(() => (thread.value?.record_actions || []).map((target) => ({
+  label: target === 'Lead' ? 'Create lead' : 'Create support ticket',
+  onClick: () => void createCrmRecord(target === 'Lead' ? 'Lead' : 'Issue'),
+})))
 
 const activeConv = computed(() => thread.value?.conversation)
 
@@ -86,15 +88,22 @@ async function loadList() {
   }
 }
 
+let threadRequest = 0
 async function openThread(name: string) {
+  const request = ++threadRequest
+  if (selected.value !== name) thread.value = null
   selected.value = name
   try {
-    thread.value = await call('nudg.widget_api.get_widget_thread', { conversation: name })
+    const data = await call<typeof thread.value>('nudg.widget_api.get_widget_thread', { conversation: name })
+    if (request !== threadRequest) return
+    thread.value = data
     const row = conversations.value.find((c) => c.name === name)
     if (row) row.unread_count = 0
     window.dispatchEvent(new CustomEvent('nudg:channels-updated'))
     scrollBottom()
   } catch (err) {
+    if (request !== threadRequest) return
+    thread.value = null
     toast.error(errMsg(err))
   }
 }
@@ -149,19 +158,20 @@ function formatTime(raw?: string) {
   return Number.isNaN(dt.getTime()) ? '' : dt.toLocaleTimeString([], { hour: '2-digit', minute: '2-digit' })
 }
 
+function onInboxEvent(payload: unknown) {
+  const event = payload as { channel?: string; conversation?: string } | null
+  if (event?.channel !== 'web_widget') return
+  if (!props.conversationName) void loadList()
+  if (event.conversation && event.conversation === selected.value) void openThread(selected.value)
+}
+
 onMounted(() => {
   if (props.conversationName) {
     void openThread(props.conversationName)
   } else {
     void loadList()
   }
-  onDeskEvent('nudg_inbox', (payload: any) => {
-    if (payload?.channel !== 'web_widget') return
-    if (!props.conversationName) void loadList()
-    if (payload.conversation && payload.conversation === selected.value) {
-      void openThread(selected.value)
-    }
-  })
+  onDeskEvent('nudg_inbox', onInboxEvent)
   timer = setInterval(() => {
     if (!props.conversationName) void loadList()
     if (selected.value) void openThread(selected.value)
@@ -176,6 +186,8 @@ watch(
 )
 
 onUnmounted(() => {
+  threadRequest++
+  offDeskEvent('nudg_inbox', onInboxEvent)
   if (timer) clearInterval(timer)
 })
 </script>
@@ -209,7 +221,7 @@ onUnmounted(() => {
           </div>
           <div class="mt-1 flex items-center justify-between text-xs text-ink-gray-5">
             <span class="truncate">{{ row.inbox_name || 'Web Widget' }}</span>
-            <span v-if="row.unread_count" class="rounded-full bg-green-600 px-1.5 py-0.5 text-[10px] font-semibold text-white">
+            <span v-if="row.unread_count" class="rounded-full bg-surface-green-7 px-1.5 py-0.5 text-[10px] font-semibold text-white">
               {{ row.unread_count }}
             </span>
           </div>
@@ -218,28 +230,31 @@ onUnmounted(() => {
     </aside>
 
     <main class="flex flex-1 flex-col min-w-0">
-      <div v-if="!thread" class="grid flex-1 place-items-center text-sm text-ink-gray-5">
-        Select a website conversation to view and reply.
+      <div v-if="!thread" class="grid flex-1 place-content-center justify-items-center gap-3 text-sm text-ink-gray-5">
+        <Button v-if="props.conversationName" variant="ghost" icon-left="lucide-arrow-left" label="Back to Inbox" class="md:hidden" @click="emit('back')" />
+        <span>{{ props.conversationName ? 'Website conversation' : 'Select a website conversation to view and reply.' }}</span>
       </div>
       <template v-else>
-        <header class="flex items-center justify-between border-b border-outline-gray-2 bg-surface-base px-4 py-3">
+        <header class="flex flex-wrap items-center justify-between gap-2 border-b border-outline-gray-2 bg-surface-base px-3 py-2">
           <div class="flex items-center gap-3 min-w-0">
+            <Button v-if="props.conversationName" variant="ghost" icon="lucide-arrow-left" class="md:hidden" aria-label="Back to Inbox" @click="emit('back')" />
             <Avatar :label="thread.contact.first_name || 'Visitor'" size="lg" />
             <div class="min-w-0">
               <div class="truncate font-semibold text-ink-gray-9">{{ thread.contact.first_name || 'Visitor' }}</div>
               <div class="truncate text-xs text-ink-gray-5">
+                Website chat · {{ thread.conversation.inbox_name || 'Support' }}<br />
                 {{ [thread.contact.email_id, thread.contact.mobile_no, thread.contact.nudg_identifier].filter(Boolean).join(' · ') || 'Anonymous visitor' }}
               </div>
             </div>
           </div>
-          <div class="flex items-center gap-2 shrink-0">
+          <div class="flex min-w-0 flex-wrap items-center gap-2">
             <Badge
               v-if="activeConv?.linked_document"
               theme="blue"
               variant="subtle"
               :label="`${activeConv.linked_doctype}: ${activeConv.linked_document}`"
             />
-            <Dropdown :options="crmActionOptions">
+            <Dropdown v-if="crmActionOptions.length" :options="crmActionOptions">
               <Button size="sm" variant="subtle" icon-left="lucide-plus" label="Create" />
             </Dropdown>
             <Badge v-if="activeConv?.csat_rating" theme="green" variant="subtle" :label="`CSAT: ${activeConv.csat_rating}/5`" />
@@ -264,7 +279,7 @@ onUnmounted(() => {
             </span>
             <div
               class="rounded-xl px-3.5 py-2 text-sm shadow-xs"
-              :class="m.sent_or_received === 'Sent' ? 'bg-green-600 text-white' : 'bg-surface-base border border-outline-gray-2 text-ink-gray-9'"
+              :class="m.sent_or_received === 'Sent' ? 'bg-surface-green-7 text-white' : 'bg-surface-base border border-outline-gray-2 text-ink-gray-9'"
             >
               {{ m.content }}
             </div>

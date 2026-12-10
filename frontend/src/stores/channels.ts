@@ -44,7 +44,8 @@ function initialCapabilities(): WorkspaceCapabilities {
   }
 }
 
-export const workspaceChannels = ref<WorkspaceChannel[]>([])
+export const workspaceChannels = ref<WorkspaceChannel[]>(window.workspace_channels || [])
+export const selectedChannels = ref(window.selected_channels ?? null)
 export const channelsCount = ref<number>(
   typeof window !== 'undefined' && typeof window.channels_count === 'number'
     ? window.channels_count

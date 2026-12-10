@@ -799,8 +799,11 @@ def has_company_permission(doc: Any, ptype: str = "read", user: str | None = Non
 
 def get_tenant_external_site_query(user: str | None = None) -> str:
 	user = user or getattr(getattr(frappe, "session", None), "user", None) or "Guest"
-	if user == "Administrator" or "System Manager" in _get_roles(user):
+	roles = _get_roles(user)
+	if user == "Administrator" or "System Manager" in roles:
 		return ""
+	if "WhatsApp Manager" not in roles:
+		return "1=0"
 	companies = get_user_companies(user)
 	if not companies:
 		return f"`tabNudg External Site`.owner = {frappe.db.escape(user)}"
@@ -813,11 +816,18 @@ def get_tenant_external_site_query(user: str | None = None) -> str:
 
 def has_external_site_permission(doc: Any, ptype: str = "read", user: str | None = None) -> bool:
 	user = user or getattr(getattr(frappe, "session", None), "user", None) or "Guest"
-	if user == "Administrator" or "System Manager" in _get_roles(user):
+	roles = _get_roles(user)
+	if user == "Administrator" or "System Manager" in roles:
 		return True
+	if "WhatsApp Manager" not in roles:
+		return False
 	if getattr(doc, "is_new", lambda: False)():
-		return "WhatsApp Manager" in _get_roles(user)
+		return True
 	company = getattr(doc, "nudg_company", None)
-	if company:
-		return company in get_user_companies(user)
-	return getattr(doc, "owner", None) == user
+	if not (company in get_user_companies(user) if company else getattr(doc, "owner", None) == user):
+		return False
+	allowed = {
+		"WA Account": set(get_user_wa_accounts(user)),
+		"Nudg Inbox": set(get_user_nudg_inboxes(user)),
+	}
+	return all(row.channel_name in allowed.get(row.channel_doctype, ()) for row in doc.get("channels") or [])

@@ -1,6 +1,7 @@
 <script setup lang="ts">
 import { computed, reactive } from 'vue'
 import { Avatar, Badge, Button } from 'frappe-ui'
+import ChannelSourceIcon from '@/components/inbox/ChannelSourceIcon.vue'
 import { formatTime, previewText } from '@/utils/format'
 import type { Conversation } from '@/types'
 
@@ -8,6 +9,7 @@ const props = defineProps<{
   conversations: Conversation[]
   selected?: string | null
   hasMore?: boolean
+  includeContacts?: boolean
   rowStatus: (row: Conversation) => string
   unreadCount: (row: Conversation) => number
   assigneesOf: (row: Conversation) => string[]
@@ -43,12 +45,12 @@ const sections = computed(() => {
       emptyText: 'No active chats yet.',
       items: chats,
     },
-    {
+    ...(props.includeContacts ? [{
       key: 'contacts' as const,
       label: 'Contacts',
       emptyText: 'No contacts without messages.',
       items: contacts,
-    },
+    }] : []),
   ]
 })
 
@@ -118,12 +120,12 @@ function toggleSection(key: 'chats' | 'contacts') {
                 <template #indicator>
                   <span
                     v-if="rowStatus(row) === 'window_open'"
-                    class="size-2.5 rounded-full bg-green-500 ring-2 ring-white"
+                    class="size-2.5 rounded-full bg-surface-green-6 ring-2 ring-white"
                     title="24h service window open"
                   />
                   <span
                     v-else-if="row.needs_reply"
-                    class="size-2.5 rounded-full bg-red-500 ring-2 ring-white"
+                    class="size-2.5 rounded-full bg-surface-red-6 ring-2 ring-white"
                     title="Needs reply"
                   />
                 </template>
@@ -132,13 +134,9 @@ function toggleSection(key: 'chats' | 'contacts') {
 
             <div class="flex min-w-0 flex-1 items-start justify-between gap-2">
               <div class="min-w-0 flex-1">
-                <div v-if="(row as any).inbox_label" class="mb-0.5 flex items-center gap-1 text-[11px] text-ink-gray-5">
-                  <span
-                    class="size-3 shrink-0"
-                    :class="(row as any).channel === 'web_widget' ? 'lucide-globe text-sky-600' : 'lucide-message-circle text-green-600'"
-                    aria-hidden="true"
-                  />
-                  <span class="truncate">{{ (row as any).inbox_label }}</span>
+                <div v-if="row.channel" class="mb-0.5 flex items-center gap-1 text-[11px] text-ink-gray-5">
+                  <ChannelSourceIcon :channel="row.channel" />
+                  <span class="truncate">{{ row.channel === 'web_widget' ? 'Website chat' : 'WhatsApp' }}<template v-if="row.inbox_label"> · {{ row.inbox_label }}</template></span>
                 </div>
                 <span
                   class="flex items-center gap-1.5 truncate text-sm leading-snug"
@@ -178,7 +176,7 @@ function toggleSection(key: 'chats' | 'contacts') {
               <div class="flex shrink-0 flex-col items-end gap-1">
                 <span
                   class="text-[11px] font-mono"
-                  :class="unreadCount(row) ? 'font-semibold text-green-600' : 'text-ink-gray-5'"
+                  :class="unreadCount(row) ? 'font-semibold text-ink-green-7' : 'text-ink-gray-5'"
                 >
                   {{ row.preview?.creation ? formatTime(row.preview.creation) : '' }}
                 </span>

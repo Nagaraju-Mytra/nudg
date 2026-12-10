@@ -11,6 +11,8 @@ history and do not run the chatbot.
 
 from __future__ import annotations
 
+import json
+import re
 import time
 from typing import Any
 
@@ -224,17 +226,21 @@ def _save_local(account: str, row: dict, pending: bool) -> None:
 		existing = None
 	if isinstance(existing, dict) and existing.get("name"):
 		if _should_fill(existing.get("message"), row.get("content")):
+			updates: dict[str, Any] = {"message": row.get("content") or ""}
+			for field in ("media_id", "mime_type", "media_url"):
+				if row.get(field):
+					updates[field] = row[field]
 			frappe.db.set_value(
 				"WA Message",
 				existing["name"],
-				{"message": row.get("content") or ""},
+				updates,
 				update_modified=False,
 			)
 		return
 	profile = _ensure_profile(account, row["customer"], row["customer"])
 	if not profile:
 		return
-	doc = frappe.get_doc({
+	doc_data: dict[str, Any] = {
 		"doctype": "WA Message",
 		"to": profile,
 		"from": row["customer"] if row.get("direction") == "Incoming" else "",
@@ -244,7 +250,22 @@ def _save_local(account: str, row: dict, pending: bool) -> None:
 		"status": row.get("status") or "Sent",
 		"message_id": message_id,
 		"timestamp": _timestamp(row.get("timestamp")),
-	})
+	}
+	if row.get("is_template"):
+		wa_template, rendered = _resolve_template(account, row)
+		doc_data["is_template"] = 1
+		if wa_template:
+			doc_data["whatsapp_template"] = wa_template
+		if rendered:
+			doc_data["message"] = rendered
+		if row.get("template_body_parameters"):
+			doc_data["template_body_parameters"] = row["template_body_parameters"]
+		if row.get("template_header_parameters"):
+			doc_data["template_header_parameters"] = row["template_header_parameters"]
+	for field in ("media_id", "mime_type", "media_url", "reaction", "context_message_id"):
+		if row.get(field):
+			doc_data[field] = row[field]
+	doc = frappe.get_doc(doc_data)
 	doc.flags.ignore_permissions = True
 	doc.flags.ignore_chatbot = True
 	doc.flags.nudg_mirrored = True
@@ -321,7 +342,7 @@ def _message_row(msg: dict, customer: str, follow_up: bool, outgoing: bool = Fal
 	context = msg.get("history_context") or {}
 	if context.get("status"):
 		status = _STATUS.get(str(context.get("status")).lower(), "Sent")
-	return {
+	row: dict[str, Any] = {
 		"customer": customer,
 		"message_id": msg.get("id"),
 		"content": _content(msg),
@@ -330,7 +351,38 @@ def _message_row(msg: dict, customer: str, follow_up: bool, outgoing: bool = Fal
 		"timestamp": msg.get("timestamp"),
 		"placeholder": kind == "media_placeholder",
 		"fill_only": follow_up,
+		"is_template": 1 if kind == "template" else 0,
 	}
+	if kind == "template":
+		tpl = msg.get("template") or {}
+		if isinstance(tpl, dict):
+			lang = tpl.get("language")
+			header_params, body_params = _extract_template_params(tpl)
+			row["template_name"] = str(tpl.get("name") or "")
+			row["template_language"] = str(lang.get("code") if isinstance(lang, dict) else (lang or ""))
+			if header_params:
+				row["template_header_parameters"] = json.dumps(header_params)
+			if body_params:
+				row["template_body_parameters"] = json.dumps(body_params)
+	elif kind in ("image", "audio", "video", "document", "sticker"):
+		media = msg.get(kind) or {}
+		if isinstance(media, dict):
+			if media.get("id"):
+				row["media_id"] = str(media["id"])
+			if media.get("mime_type"):
+				row["mime_type"] = str(media["mime_type"])
+			if kind == "document" and media.get("filename"):
+				row["media_url"] = str(media["filename"])
+	if kind == "reaction":
+		reaction = msg.get("reaction") or {}
+		if isinstance(reaction, dict):
+			if reaction.get("emoji"):
+				row["reaction"] = str(reaction["emoji"])
+			if reaction.get("message_id"):
+				row["context_message_id"] = str(reaction["message_id"])
+	elif isinstance(msg.get("context"), dict) and msg["context"].get("id"):
+		row["context_message_id"] = str(msg["context"]["id"])
+	return row
 
 
 def _content(msg: dict) -> str:
@@ -339,12 +391,198 @@ def _content(msg: dict) -> str:
 		return PLACEHOLDER
 	if kind == "text":
 		return ((msg.get("text") or {}).get("body")) or ""
+	if kind == "template":
+		return _template_content(msg.get("template") or {})
+	if kind == "interactive":
+		return _interactive_content(msg.get("interactive") or {})
+	if kind == "button":
+		btn = msg.get("button") or {}
+		return str(btn.get("text") or btn.get("payload") or "[Button]")
+	if kind == "reaction":
+		return str((msg.get("reaction") or {}).get("emoji") or "[Reaction removed]")
+	if kind == "location":
+		return _location_content(msg.get("location") or {})
+	if kind == "contacts":
+		return _contacts_content(msg.get("contacts") or [])
+	if kind == "order":
+		return _order_content(msg.get("order") or {})
+	if kind == "system":
+		return str((msg.get("system") or {}).get("body") or "[System]")
 	body = msg.get(kind) or {}
 	if isinstance(body, dict) and body.get("caption"):
 		return str(body.get("caption"))
 	if kind in ("image", "audio", "video", "document", "sticker"):
 		return f"[{kind}]"
-	return ""
+	if isinstance(body, dict):
+		for key in ("body", "text", "title", "name"):
+			if body.get(key):
+				return str(body[key])
+	if kind == "unsupported" and isinstance(msg.get("errors"), list) and msg["errors"]:
+		err = msg["errors"][0] if isinstance(msg["errors"][0], dict) else {}
+		detail = err.get("title") or err.get("message") or ""
+		return f"[unsupported] {detail}".strip()
+	return f"[{kind}]"
+
+
+def _extract_template_params(template: dict) -> tuple[list[str], list[str]]:
+	header_params: list[str] = []
+	body_params: list[str] = []
+	for comp in template.get("components") or []:
+		if not isinstance(comp, dict):
+			continue
+		comp_type = str(comp.get("type") or "").lower()
+		target = header_params if comp_type == "header" else body_params if comp_type == "body" else None
+		if target is None:
+			continue
+		for param in comp.get("parameters") or []:
+			if not isinstance(param, dict):
+				continue
+			p_type = str(param.get("type") or "").lower()
+			if p_type == "text" or (not p_type and "text" in param):
+				target.append(str(param.get("text") or ""))
+			elif p_type == "currency":
+				target.append(str((param.get("currency") or {}).get("fallback_value") or ""))
+			elif p_type == "date_time":
+				target.append(str((param.get("date_time") or {}).get("fallback_value") or ""))
+			elif p_type in ("image", "video", "document"):
+				target.append(f"[{p_type}]")
+			elif param.get("text") or param.get("payload"):
+				target.append(str(param.get("text") or param.get("payload") or ""))
+	return header_params, body_params
+
+
+def _template_content(template: dict) -> str:
+	if not isinstance(template, dict):
+		return "[Template]"
+	for key in ("body", "text"):
+		if isinstance(template.get(key), str) and template[key].strip():
+			return template[key].strip()
+	name = str(template.get("name") or "").strip()
+	header_params, body_params = _extract_template_params(template)
+	params = [p for p in (*header_params, *body_params) if p]
+	if name and params:
+		return f"[Template: {name}] {', '.join(params)}"
+	if name:
+		return f"[Template: {name}]"
+	if params:
+		return ", ".join(params)
+	return "[Template]"
+
+
+def _interactive_content(interactive: dict) -> str:
+	if not isinstance(interactive, dict):
+		return "[Interactive]"
+	button_reply = interactive.get("button_reply") or {}
+	if isinstance(button_reply, dict) and (button_reply.get("title") or button_reply.get("id")):
+		return str(button_reply.get("title") or button_reply.get("id"))
+	list_reply = interactive.get("list_reply") or {}
+	if isinstance(list_reply, dict) and (
+		list_reply.get("title") or list_reply.get("description") or list_reply.get("id")
+	):
+		return str(list_reply.get("title") or list_reply.get("description") or list_reply.get("id"))
+	nfm_reply = interactive.get("nfm_reply") or {}
+	if isinstance(nfm_reply, dict) and nfm_reply:
+		return str(nfm_reply.get("body") or "[Flow response]")
+	parts: list[str] = []
+	for section in ("header", "body", "footer"):
+		block = interactive.get(section) or {}
+		if isinstance(block, dict) and block.get("text"):
+			parts.append(str(block["text"]))
+	if parts:
+		return "\n".join(parts)
+	return "[Interactive]"
+
+
+def _location_content(location: dict) -> str:
+	if not isinstance(location, dict):
+		return "[Location]"
+	name = str(location.get("name") or "").strip()
+	address = str(location.get("address") or "").strip()
+	label = " - ".join(p for p in (name, address) if p)
+	if label:
+		return f"[Location] {label}"
+	lat, lon = location.get("latitude"), location.get("longitude")
+	if lat is not None and lon is not None:
+		return f"[Location] {lat}, {lon}"
+	return "[Location]"
+
+
+def _contacts_content(contacts: list) -> str:
+	if not isinstance(contacts, list):
+		return "[Contact]"
+	names: list[str] = []
+	for contact in contacts:
+		if not isinstance(contact, dict):
+			continue
+		name_obj = contact.get("name") or {}
+		display = ""
+		if isinstance(name_obj, dict):
+			display = str(
+				name_obj.get("formatted_name")
+				or " ".join(p for p in (name_obj.get("first_name"), name_obj.get("last_name")) if p)
+			).strip()
+		if not display:
+			phones = contact.get("phones") or []
+			if isinstance(phones, list) and phones and isinstance(phones[0], dict):
+				display = str(phones[0].get("phone") or "").strip()
+		if display:
+			names.append(display)
+	if names:
+		return f"[Contact] {', '.join(names)}"
+	return "[Contact]"
+
+
+def _order_content(order: dict) -> str:
+	if not isinstance(order, dict):
+		return "[Order]"
+	text = str(order.get("text") or "").strip()
+	if text:
+		return text
+	items = order.get("product_items") or []
+	if isinstance(items, list) and items:
+		return f"[Order: {len(items)} item(s)]"
+	return "[Order]"
+
+
+def _resolve_template(account: str, row: dict) -> tuple[str | None, str]:
+	"""Find the matching WA Template and render its body when parameters are available."""
+	template_name = str(row.get("template_name") or "").strip()
+	fallback = str(row.get("content") or "")
+	if not template_name or not frappe.db.exists("DocType", "WA Template"):
+		return None, fallback
+	lang = str(row.get("template_language") or "").strip()
+	candidates: list[dict[str, Any]] = []
+	if lang:
+		candidates.append({"template_name": template_name, "whatsapp_account": account, "language": lang})
+	candidates.append({"template_name": template_name, "whatsapp_account": account})
+	candidates.append({"template_label": template_name, "whatsapp_account": account})
+	template_doc = None
+	for filters in candidates:
+		try:
+			found = frappe.db.get_value("WA Template", filters, ["name", "message"], as_dict=True)
+			if isinstance(found, dict) and found.get("name"):
+				template_doc = found
+				break
+		except Exception:
+			return None, fallback
+	if not template_doc:
+		return None, fallback
+	body_text = str(template_doc.get("message") or "")
+	raw_params = row.get("template_body_parameters")
+	if body_text and raw_params:
+		try:
+			params = json.loads(raw_params) if isinstance(raw_params, str) else raw_params
+			if isinstance(params, list):
+				body_text = re.sub(
+					r"\{\{(\d+)\}\}",
+					lambda m: str(params[int(m.group(1)) - 1])
+					if 0 < int(m.group(1)) <= len(params)
+					else m.group(0),
+					body_text,
+				)
+		except Exception:
+			pass
+	return str(template_doc["name"]), body_text or fallback
 
 
 def _should_fill(current: str | None, new: str | None) -> bool:

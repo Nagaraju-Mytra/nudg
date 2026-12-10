@@ -33,14 +33,18 @@ def get_boot():
 	companies = get_user_companies(user)
 
 	try:
-		from nudg.channels import get_workspace_channels
+		from nudg.channels import channel_preferences, get_workspace_channels
 
 		ws = get_workspace_channels()
 		channels_count = int(ws.get("channels_count") or 0)
 		capabilities = ws.get("capabilities") or {}
+		selected_channels = channel_preferences(companies[0] if companies else None)
+		workspace_channels = ws.get("channels") or []
 	except Exception:
 		channels_count = 0
 		capabilities = {}
+		selected_channels = None
+		workspace_channels = []
 
 	# Only prompt brand-new managers who have no company AND no existing channels.
 	# Existing Cloud users/agents with WA Accounts or Inboxes continue uninterrupted.
@@ -104,6 +108,8 @@ def get_boot():
 		"companies": companies,
 		"needs_company_setup": needs_company_setup,
 		"channels_count": channels_count,
+		"selected_channels": selected_channels,
+		"workspace_channels": workspace_channels,
 		"capabilities": capabilities,
 	}
 

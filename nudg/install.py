@@ -18,7 +18,6 @@ GRANTS = {
 	"Nudg Company": ("read", "report"),
 	"Nudg Conversation": ("read", "write", "create", "report"),
 	"Nudg Message": ("read", "write", "create", "report"),
-	"Nudg External Site": ("read", "report"),
 }
 
 DESK_GRANTS = {

@@ -37,6 +37,13 @@ class TestWidgetSecurity(unittest.TestCase):
 		self.assertFalse(inbox.allows_origin("https://evil.com"))
 		self.assertFalse(inbox.allows_origin(None))
 
+	def test_identified_sessions_require_verified_claim(self):
+		inbox = FakeInbox(name="INBOX-A", _secret="local-test-secret")
+		legacy = _sign_session(inbox, "customer@example.test")
+		verified = _sign_session(inbox, "customer@example.test", verified=True)
+		self.assertIsNone(_verify_session(inbox, legacy))
+		self.assertEqual(_verify_session(inbox, verified), "customer@example.test")
+
 	def test_public_config_redacts_secrets(self):
 		inbox = NudgInbox.__new__(NudgInbox)
 		inbox.inbox_name = "Support"

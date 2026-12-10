@@ -9,6 +9,7 @@ import frappe
 from frappe.model.document import Document
 
 from nudg.integrations.erpnext.safety import SiteURLError, validate_site_url
+from nudg.services.channel_addons import validate_channel_links
 
 
 class NudgExternalSite(Document):
@@ -27,3 +28,5 @@ class NudgExternalSite(Document):
 				)
 			except SiteURLError as exc:
 				frappe.throw(str(exc), frappe.ValidationError)
+
+		validate_channel_links(self)

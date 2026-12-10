@@ -11,7 +11,7 @@ import {
   removeProfileFromRecipientList,
   type DirectoryRecipientList,
 } from '@/services/directoryApi'
-import { userLabel } from '@/utils/frappeSession'
+import { userImage, userLabel } from '@/utils/frappeSession'
 import { errorText } from '@/utils/errors'
 import { router } from '@/router'
 import type { AssignmentInfo, RecipientListRef, Thread } from '@/types'
@@ -242,7 +242,7 @@ defineExpose({ openAssign })
         />
         <span
           class="absolute bottom-0 right-0 size-3 rounded-full border-2 border-white"
-          :class="thread.profile.status === 'Active' ? 'bg-green-500' : 'bg-ink-gray-4'"
+          :class="thread.profile.status === 'Active' ? 'bg-surface-green-6' : 'bg-ink-gray-4'"
           :title="thread.profile.status"
         />
       </div>
@@ -271,7 +271,7 @@ defineExpose({ openAssign })
           :key="person"
           class="flex items-center gap-2 rounded-lg bg-surface-gray-2 px-2 py-1.5"
         >
-          <Avatar :label="personLabel(person)" size="sm" />
+          <Avatar :label="personLabel(person)" :image="userImage(person) || undefined" size="sm" />
           <div class="min-w-0 flex-1">
             <p class="break-all text-xs font-medium leading-snug text-ink-gray-9">{{ personLabel(person) }}</p>
             <p class="text-[11px] text-ink-gray-5">{{ assignment?.assignment_status || 'Assigned' }}</p>

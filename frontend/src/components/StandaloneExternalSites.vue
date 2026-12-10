@@ -1,249 +1,205 @@
 <script setup lang="ts">
 import { computed, onMounted, ref } from 'vue'
-import { Badge, Button, Dialog, FormControl, Select, call, toast } from 'frappe-ui'
+import { Alert, Badge, Button, Checkbox, Dialog, FormControl, ItemListRow, Select, call, dialog, toast } from 'frappe-ui'
+import { workspaceChannels, type WorkspaceChannel } from '@/stores/channels'
+import { errorText } from '@/utils/errors'
 
-interface SiteChannel {
+type Action = 'Lead' | 'Issue' | 'Lead and Issue'
+interface ChannelLink {
   channel_doctype: 'WA Account' | 'Nudg Inbox'
   channel_name: string
+  record_action: Action
 }
-
-interface ExternalSiteRow {
+interface Site {
   name: string
   site_name: string
   site_url: string
-  status: 'Pending' | 'Connected' | 'Disabled' | 'Error'
-  api_key?: string
-  last_error?: string
-  channels: SiteChannel[]
+  status: string
+  has_api_key?: boolean
+  has_hidden_channels?: boolean
+  channels: ChannelLink[]
 }
 
-const sites = ref<ExternalSiteRow[]>([])
-const availableChannels = ref<Array<{ id: string; label: string; channel_type: string }>>([])
-const loading = ref(true)
-const dialogOpen = ref(false)
+const props = defineProps<{ focusChannel?: string; focusType?: string }>()
+const sites = ref<Site[]>([])
+const loading = ref(false)
 const saving = ref(false)
+const open = ref(false)
+const error = ref('')
+const form = ref(emptyForm())
+function inFocus(link: ChannelLink) {
+  return link.channel_name === props.focusChannel && (
+    !props.focusType || (link.channel_doctype === 'WA Account' ? 'whatsapp' : 'web_widget') === props.focusType
+  )
+}
+const show = computed(() => props.focusChannel
+  ? sites.value.filter((site) => site.channels.some(inFocus))
+  : sites.value,
+)
 
-const form = ref({
-  name: '',
-  site_name: '',
-  site_url: '',
-  status: 'Pending',
-  api_key: '',
-  api_secret: '',
-  channels: [] as SiteChannel[],
-})
+function emptyForm() {
+  return { name: '', site_name: '', site_url: '', api_key: '', api_secret: '', channels: [] as ChannelLink[] }
+}
 
-const newChannelType = ref<'Nudg Inbox' | 'WA Account'>('Nudg Inbox')
-const newChannelName = ref('')
+function toLink(channel: WorkspaceChannel): ChannelLink {
+  return {
+    channel_doctype: channel.channel_type === 'whatsapp' ? 'WA Account' : 'Nudg Inbox',
+    channel_name: channel.id,
+    record_action: channel.channel_type === 'whatsapp' ? 'Lead' : 'Issue',
+  }
+}
 
-const channelTypeOptions = [
-  { label: 'Website Live Chat (Nudg Inbox)', value: 'Nudg Inbox' },
-  { label: 'WhatsApp (WA Account)', value: 'WA Account' },
-]
+function getLink(channel: WorkspaceChannel) {
+  const target = toLink(channel)
+  return form.value.channels.find((row) => row.channel_doctype === target.channel_doctype && row.channel_name === target.channel_name)
+}
 
-const channelNameOptions = computed(() => {
-  const target = newChannelType.value === 'WA Account' ? 'whatsapp' : 'web_widget'
-  return availableChannels.value
-    .filter((c) => c.channel_type === target)
-    .map((c) => ({ label: c.label, value: c.id }))
-})
+function assignChannel(channel: WorkspaceChannel, checked: boolean | 0 | 1 | undefined) {
+  const previous = getLink(channel)
+  if (checked && !previous) form.value.channels.push(toLink(channel))
+  if (!checked && previous) form.value.channels = form.value.channels.filter((row) => row !== previous)
+}
 
-const statusOptions = [
-  { label: 'Pending', value: 'Pending' },
-  { label: 'Connected', value: 'Connected' },
-  { label: 'Disabled', value: 'Disabled' },
-  { label: 'Error', value: 'Error' },
-]
-
-function errMsg(err: unknown): string {
-  return err instanceof Error ? err.message : String(err || 'Something went wrong.')
+function edit(site?: Site) {
+  form.value = emptyForm()
+  error.value = ''
+  if (site) {
+    Object.assign(form.value, {
+      name: site.name, site_name: site.site_name, site_url: site.site_url,
+      channels: site.channels.map((row) => ({ ...row })),
+    })
+  } else {
+    const initial = workspaceChannels.value.find((channel) => inFocus(toLink(channel)))
+    if (initial) form.value.channels.push(toLink(initial))
+  }
+  open.value = true
 }
 
 async function load() {
+  error.value = ''
   loading.value = true
   try {
-    const [siteRows, chRes] = await Promise.all([
-      call<ExternalSiteRow[]>('nudg.widget_api.list_external_sites'),
-      call<{ channels: Array<{ id: string; label: string; channel_type: string }> }>('nudg.channels.get_workspace_channels'),
-    ])
-    sites.value = siteRows || []
-    availableChannels.value = chRes?.channels || []
-  } catch (err) {
-    toast.error(errMsg(err))
+    sites.value = await call<Site[]>('nudg.widget_api.list_external_sites')
+  } catch (caught) {
+    error.value = errorText(caught, 'Could not load external site add-ons.')
   } finally {
     loading.value = false
   }
 }
 
-function openNew() {
-  form.value = {
-    name: '',
-    site_name: '',
-    site_url: '',
-    status: 'Pending',
-    api_key: '',
-    api_secret: '',
-    channels: [],
-  }
-  newChannelName.value = ''
-  dialogOpen.value = true
-}
-
-function openEdit(row: ExternalSiteRow) {
-  form.value = {
-    name: row.name,
-    site_name: row.site_name,
-    site_url: row.site_url,
-    status: row.status || 'Pending',
-    api_key: row.api_key || '',
-    api_secret: '',
-    channels: (row.channels || []).map((c) => ({ ...c })),
-  }
-  newChannelName.value = ''
-  dialogOpen.value = true
-}
-
-function addChannelRow() {
-  if (!newChannelName.value) return
-  const exists = form.value.channels.some(
-    (c) => c.channel_doctype === newChannelType.value && c.channel_name === newChannelName.value,
-  )
-  if (!exists) {
-    form.value.channels.push({
-      channel_doctype: newChannelType.value,
-      channel_name: newChannelName.value,
-    })
-  }
-  newChannelName.value = ''
-}
-
-function removeChannelRow(idx: number) {
-  form.value.channels.splice(idx, 1)
-}
-
 async function save() {
-  if (!form.value.site_name.trim() || !form.value.site_url.trim()) {
-    toast.error('Site Name and Site URL are required.')
-    return
-  }
+  if (saving.value || !form.value.channels.length || !form.value.site_name.trim() || !form.value.site_url.trim()) return
   saving.value = true
+  error.value = ''
+  const current = sites.value.find((site) => site.name === form.value.name)
   try {
     await call('nudg.widget_api.save_external_site', {
+      ...form.value,
       name: form.value.name || undefined,
-      site_name: form.value.site_name.trim(),
-      site_url: form.value.site_url.trim(),
-      status: form.value.status,
-      api_key: form.value.api_key.trim(),
-      api_secret: form.value.api_secret.trim() || undefined,
-      channels: form.value.channels,
+      api_key: form.value.api_key.trim() || undefined,
+      api_secret: form.value.api_secret || undefined,
+      status: current?.status === 'Disabled' ? 'Disabled' :
+        current?.status === 'Connected' || (form.value.api_secret && (form.value.api_key || current?.has_api_key))
+          ? 'Connected' : 'Pending',
     })
-    dialogOpen.value = false
-    toast.success('External site saved.')
+    open.value = false
     await load()
-  } catch (err) {
-    toast.error(errMsg(err))
+    toast.success('External site links saved.')
+  } catch (caught) {
+    error.value = errorText(caught, 'Could not save channel links.')
   } finally {
     saving.value = false
   }
 }
 
-async function removeSite(name: string) {
-  try {
-    await call('nudg.widget_api.delete_external_site', { name })
-    toast.success('External site deleted.')
-    await load()
-  } catch (err) {
-    toast.error(errMsg(err))
-  }
+function remove(site: Site) {
+  dialog.danger({
+    title: 'Remove external site?',
+    message: `Remove ${site.site_name} from its linked channels?`,
+    onConfirm: async () => {
+      try {
+        await call('nudg.widget_api.delete_external_site', { name: site.name })
+        await load()
+      } catch (caught) {
+        toast.error(errorText(caught, 'Could not remove the external site.'))
+      }
+    },
+  })
 }
+
+const recordOptions = ref([
+  { label: 'Create leads', value: 'Lead' },
+  { label: 'Create support tickets', value: 'Issue' },
+  { label: 'Create leads or support tickets', value: 'Lead and Issue' },
+])
 
 onMounted(load)
 </script>
 
 <template>
-  <div class="rounded-xl border border-outline-gray-2 bg-surface-white p-5 space-y-4">
-    <div class="flex flex-wrap items-center justify-between gap-2">
+  <section class="space-y-4">
+    <div class="flex flex-wrap items-start justify-between gap-3">
       <div>
-        <h2 class="text-base font-semibold text-ink-gray-9">Nudg External Sites (Multi-Channel)</h2>
-        <p class="text-xs text-ink-gray-6">
-          Connect an external Frappe / ERPNext site and attach multiple WhatsApp or Website Live Chat channels to create Leads &amp; Issues.
-        </p>
+        <h2 class="text-lg font-semibold text-ink-gray-9">External site add-ons</h2>
+        <p class="mt-1 text-sm text-ink-gray-6">Link a Frappe or ERPNext site to one or more channels.</p>
       </div>
-      <Button variant="solid" theme="green" icon-left="lucide-plus" label="New External Site" @click="openNew" />
+      <Button variant="solid" theme="green" icon-left="lucide-plus" label="Link external site" :disabled="loading || !workspaceChannels.length" @click="edit()" />
     </div>
 
-    <div v-if="loading" class="text-sm text-ink-gray-5">Loading external sites...</div>
+    <Alert v-if="error && !open" theme="red" :title="error" />
+    <Alert v-else-if="!loading && !workspaceChannels.length" theme="gray" title="Add a channel first" description="An external site must be linked to a customer channel." />
+    <p v-else-if="loading" class="text-sm text-ink-gray-6" role="status">Loading external sites…</p>
+    <p v-else-if="!show.length" class="text-sm text-ink-gray-6">No external sites linked.</p>
 
-    <div v-else-if="!sites.length" class="rounded-lg border border-dashed border-outline-gray-3 p-4 text-center text-xs text-ink-gray-5">
-      No standalone external sites configured yet.
-    </div>
-
-    <div v-else class="space-y-3">
-      <div
-        v-for="row in sites"
-        :key="row.name"
-        class="rounded-lg border border-outline-gray-2 p-3.5 space-y-2.5"
-      >
-        <div class="flex flex-wrap items-center justify-between gap-2">
-          <div class="flex items-center gap-2 min-w-0">
-            <span class="font-medium text-ink-gray-9">{{ row.site_name }}</span>
-            <Badge :theme="row.status === 'Connected' ? 'green' : row.status === 'Error' ? 'red' : 'amber'" variant="subtle" :label="row.status" />
-            <span class="truncate text-xs text-ink-gray-5">{{ row.site_url }}</span>
-          </div>
-          <div class="flex items-center gap-1.5">
-            <Button size="sm" variant="ghost" icon-left="lucide-external-link" label="Desk" :href="`/app/nudg-external-site/${encodeURIComponent(row.name)}`" />
-            <Button size="sm" variant="subtle" label="Edit & Channels" @click="openEdit(row)" />
-            <Button size="sm" variant="ghost" theme="red" icon="lucide-trash-2" title="Delete" @click="removeSite(row.name)" />
-          </div>
+    <div v-for="site in show" :key="site.name" class="rounded-4 border border-outline-gray-2 p-3">
+      <div class="flex flex-wrap items-start justify-between gap-2">
+        <div class="min-w-0">
+          <h3 class="break-words text-base font-semibold">{{ site.site_name }}</h3>
+          <p class="break-all text-xs text-ink-gray-6">{{ site.site_url }}</p>
         </div>
-        <div v-if="row.channels?.length" class="flex flex-wrap gap-1.5">
-          <Badge
-            v-for="(ch, i) in row.channels"
-            :key="i"
-            theme="blue"
-            variant="subtle"
-            :label="`${ch.channel_doctype}: ${ch.channel_name}`"
-          />
-        </div>
+        <Badge :theme="site.status === 'Connected' ? 'green' : 'gray'" :label="site.status" />
+      </div>
+      <div class="mt-3 divide-y divide-outline-gray-1">
+        <ItemListRow v-for="link in site.channels" :key="`${link.channel_doctype}:${link.channel_name}`">
+          <span class="break-words">{{ workspaceChannels.find((channel) => toLink(channel).channel_doctype === link.channel_doctype && channel.id === link.channel_name)?.label || link.channel_name }}</span>
+          <template #suffix><Badge :label="recordOptions.find((option) => option.value === link.record_action)?.label || link.record_action" /></template>
+        </ItemListRow>
+      </div>
+      <div class="mt-3 flex flex-wrap gap-2">
+        <Button variant="subtle" label="Edit links" :disabled="site.has_hidden_channels" @click="edit(site)" />
+        <Button variant="ghost" theme="red" label="Remove" :disabled="site.has_hidden_channels" @click="remove(site)" />
       </div>
     </div>
 
-    <Dialog v-model="dialogOpen" :title="form.name ? `Edit ${form.site_name}` : 'New External Site'">
-      <div class="space-y-3">
-        <FormControl label="Site Name" v-model="form.site_name" placeholder="SkillDzire ERP" :disabled="Boolean(form.name)" />
-        <FormControl label="Site URL" v-model="form.site_url" placeholder="https://erp.example.com" />
-        <div class="space-y-1">
-          <label class="block text-xs font-medium text-ink-gray-7">Status</label>
-          <Select v-model="form.status" :options="statusOptions" />
+    <Dialog v-model="open" :title="form.name ? 'Edit external site links' : 'Link an external site'" size="xl">
+      <form class="space-y-4" @submit.prevent="save">
+        <Alert v-if="error" theme="red" :title="error" />
+        <FormControl v-model="form.site_name" label="Site name" :disabled="Boolean(form.name)" required />
+        <FormControl v-model="form.site_url" label="Site URL" placeholder="https://erp.example.com" required />
+        <div class="grid gap-3 sm:grid-cols-2">
+          <FormControl v-model="form.api_key" label="API key" :placeholder="form.name ? 'Leave blank to keep' : undefined" />
+          <FormControl v-model="form.api_secret" type="password" label="API secret" :placeholder="form.name ? 'Leave blank to keep' : undefined" />
         </div>
-        <div class="grid grid-cols-2 gap-2">
-          <FormControl label="API Key" v-model="form.api_key" placeholder="Frappe User API Key" />
-          <FormControl label="API Secret" type="password" v-model="form.api_secret" :placeholder="form.name ? 'Leave blank to keep' : 'API Secret'" />
-        </div>
-
-        <div class="border-t border-outline-gray-2 pt-3 space-y-2">
-          <label class="block text-xs font-semibold text-ink-gray-8">Linked Channels</label>
-          <div v-if="form.channels.length" class="flex flex-wrap gap-1.5">
-            <span
-              v-for="(ch, idx) in form.channels"
-              :key="`${ch.channel_doctype}:${ch.channel_name}`"
-              class="inline-flex items-center gap-1 rounded-full bg-surface-gray-2 px-2.5 py-1 text-xs text-ink-gray-8"
-            >
-              <span>{{ ch.channel_doctype }}: {{ ch.channel_name }}</span>
-              <button type="button" class="text-ink-gray-5 hover:text-red-600" @click="removeChannelRow(idx)">&times;</button>
-            </span>
+        <fieldset class="space-y-2">
+          <legend class="pb-2 text-sm font-medium">Linked channels</legend>
+          <div v-for="channel in workspaceChannels" :key="`${channel.channel_type}:${channel.id}`" class="rounded-4 border border-outline-gray-2 p-2">
+            <Checkbox
+              :model-value="Boolean(getLink(channel))" :label="channel.label"
+              :description="channel.channel_type === 'whatsapp' ? 'WhatsApp Business' : 'Website Live Chat'"
+              @update:model-value="(checked) => assignChannel(channel, checked)"
+            />
+            <Select
+              v-for="link in form.channels.filter((row) => row === getLink(channel))"
+              :key="link.channel_name" v-model="link.record_action" label="Record action"
+              :options="recordOptions" class="mt-2"
+            />
           </div>
-          <div class="grid grid-cols-[1fr_1fr_auto] gap-2 items-end">
-            <Select v-model="newChannelType" :options="channelTypeOptions" @update:modelValue="newChannelName = ''" />
-            <Select v-model="newChannelName" :options="channelNameOptions" placeholder="Select channel" />
-            <Button size="sm" variant="subtle" icon="lucide-plus" label="Add" @click="addChannelRow" />
-          </div>
-        </div>
-      </div>
+        </fieldset>
+      </form>
       <template #actions>
-        <Button label="Cancel" @click="dialogOpen = false" />
-        <Button variant="solid" theme="green" :loading="saving" label="Save" @click="save" />
+        <Button label="Cancel" @click="open = false" />
+        <Button variant="solid" theme="green" :loading="saving" :disabled="!form.channels.length || !form.site_name.trim() || !form.site_url.trim()" label="Save links" @click="save" />
       </template>
     </Dialog>
-  </div>
+  </section>
 </template>

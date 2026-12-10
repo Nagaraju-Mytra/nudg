@@ -16,6 +16,7 @@ declare module 'vue' {
     AppShell: typeof import('./src/components/AppShell.vue')['default']
     BotHandoffBanner: typeof import('./src/components/inbox/BotHandoffBanner.vue')['default']
     CannedReplyPicker: typeof import('./src/components/inbox/CannedReplyPicker.vue')['default']
+    ChannelSourceIcon: typeof import('./src/components/inbox/ChannelSourceIcon.vue')['default']
     ChatHeader: typeof import('./src/components/inbox/ChatHeader.vue')['default']
     ConversationList: typeof import('./src/components/inbox/ConversationList.vue')['default']
     DeskCard: typeof import('./src/components/desk/DeskCard.vue')['default']
@@ -31,7 +32,6 @@ declare module 'vue' {
     ManualConnectDialog: typeof import('./src/components/ManualConnectDialog.vue')['default']
     MetaFlowEditor: typeof import('./src/components/MetaFlowEditor.vue')['default']
     MetaFlowsPanel: typeof import('./src/components/MetaFlowsPanel.vue')['default']
-    NudgSettingsDialog: typeof import('./src/components/NudgSettingsDialog.vue')['default']
     ProfileDetails: typeof import('./src/components/ProfileDetails.vue')['default']
     RouterLink: typeof import('vue-router')['RouterLink']
     RouterView: typeof import('vue-router')['RouterView']
@@ -47,5 +47,6 @@ declare module 'vue' {
     WebChatInbox: typeof import('./src/components/inbox/WebChatInbox.vue')['default']
     WebWidgetPanel: typeof import('./src/components/WebWidgetPanel.vue')['default']
     WhatsAppTemplatePreview: typeof import('./src/components/templates/WhatsAppTemplatePreview.vue')['default']
+    WorkspaceHeader: typeof import('./src/components/WorkspaceHeader.vue')['default']
   }
 }

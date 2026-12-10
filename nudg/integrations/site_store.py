@@ -902,8 +902,12 @@ class RemoteStore:
 			new_text = row.get("content") or ""
 			old_text = current.get("message") or ""
 			if new_text and new_text != "[Media]" and (not old_text or old_text == "[Media]"):
+				updates: dict[str, Any] = {"message": new_text}
+				for field in ("media_id", "mime_type", "media_url"):
+					if row.get(field):
+						updates[field] = row[field]
 				_, error = self._attempt(
-					lambda: _set_remote_values(self.client, str(current["name"]), {"message": new_text})
+					lambda: _set_remote_values(self.client, str(current["name"]), updates)
 				)
 				return error is None
 			return True
@@ -911,7 +915,7 @@ class RemoteStore:
 		remote_account = self.remote_account()
 		if not profile or not remote_account:
 			return False
-		doc = {
+		doc: dict[str, Any] = {
 			"doctype": "WA Message",
 			"to": profile,
 			"message": row.get("content") or "",
@@ -921,6 +925,15 @@ class RemoteStore:
 			"message_id": message_id,
 			"timestamp": _timestamp(row.get("timestamp")) if row.get("timestamp") else _now(),
 		}
+		if row.get("is_template"):
+			doc["is_template"] = 1
+			if row.get("template_body_parameters"):
+				doc["template_body_parameters"] = row["template_body_parameters"]
+			if row.get("template_header_parameters"):
+				doc["template_header_parameters"] = row["template_header_parameters"]
+		for field in ("media_id", "mime_type", "media_url", "reaction", "context_message_id"):
+			if row.get(field):
+				doc[field] = row[field]
 		saved, error = self._attempt(
 			lambda: self._insert_mirror(doc),
 			down_on_not_found=True,

@@ -1460,6 +1460,8 @@ def create_company(
 	if not user or user == "Guest":
 		frappe.throw(_("Log in to create a company."), frappe.PermissionError)
 
+	frappe.only_for(("WhatsApp Manager", "System Manager"))
+
 	company_name = (company_name or "").strip()
 	if not company_name:
 		frappe.throw(_("Company Name is required."))
