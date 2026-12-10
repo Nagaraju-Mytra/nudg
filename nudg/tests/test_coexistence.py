@@ -161,3 +161,133 @@ class TestCoexistence(unittest.TestCase):
 		row = save.call_args.args[1]
 		self.assertEqual(save.call_args.args[0], "ACC")
 		self.assertEqual(row["direction"], "Outgoing")
+
+	def test_history_and_echoes_handle_all_message_types(self):
+		parsed = coexistence.parse_history({
+			"metadata": {"display_phone_number": "15550783881", "phone_number_id": "1065"},
+			"history": [{
+				"metadata": {"progress": 100},
+				"threads": [{
+					"id": "16505551234",
+					"messages": [
+						{
+							"from": "15550783881",
+							"id": "wamid.tpl",
+							"timestamp": "1739230955",
+							"type": "template",
+							"template": {
+								"name": "order_update",
+								"language": {"code": "en_US"},
+								"components": [
+									{"type": "header", "parameters": [{"type": "text", "text": "Nagaraju"}]},
+									{"type": "body", "parameters": [{"type": "text", "text": "ORD-42"}]},
+								],
+							},
+						},
+						{
+							"from": "16505551234",
+							"id": "wamid.btn",
+							"timestamp": "1739230956",
+							"type": "button",
+							"button": {"text": "Yes, confirm"},
+						},
+						{
+							"from": "16505551234",
+							"id": "wamid.interactive_reply",
+							"timestamp": "1739230957",
+							"type": "interactive",
+							"interactive": {"type": "button_reply", "button_reply": {"id": "ok", "title": "Proceed"}},
+						},
+						{
+							"from": "15550783881",
+							"id": "wamid.interactive_out",
+							"timestamp": "1739230958",
+							"type": "interactive",
+							"interactive": {
+								"header": {"text": "Menu"},
+								"body": {"text": "Choose an option"},
+								"footer": {"text": "Reply below"},
+							},
+						},
+						{
+							"from": "16505551234",
+							"id": "wamid.react",
+							"timestamp": "1739230959",
+							"type": "reaction",
+							"reaction": {"message_id": "wamid.tpl", "emoji": "👍"},
+						},
+						{
+							"from": "16505551234",
+							"id": "wamid.loc",
+							"timestamp": "1739230960",
+							"type": "location",
+							"location": {"name": "Office", "address": "123 Main St", "latitude": 12.9, "longitude": 77.6},
+						},
+						{
+							"from": "16505551234",
+							"id": "wamid.contact",
+							"timestamp": "1739230961",
+							"type": "contacts",
+							"contacts": [{"name": {"formatted_name": "Alice"}}],
+						},
+						{
+							"from": "16505551234",
+							"id": "wamid.order",
+							"timestamp": "1739230962",
+							"type": "order",
+							"order": {"product_items": [{"product_retailer_id": "sku-1", "quantity": 2}]},
+						},
+						{
+							"from": "16505551234",
+							"id": "wamid.doc",
+							"timestamp": "1739230963",
+							"type": "document",
+							"document": {"id": "media-1", "mime_type": "application/pdf", "filename": "invoice.pdf"},
+						},
+						{
+							"from": "16505551234",
+							"id": "wamid.unsup",
+							"timestamp": "1739230964",
+							"type": "unsupported",
+							"errors": [{"code": 131051, "title": "Message type is currently not supported"}],
+						},
+					],
+				}],
+			}],
+		})
+		by_id = {row["message_id"]: row for row in parsed["messages"]}
+		self.assertEqual(by_id["wamid.tpl"]["is_template"], 1)
+		self.assertEqual(by_id["wamid.tpl"]["template_name"], "order_update")
+		self.assertEqual(by_id["wamid.tpl"]["template_language"], "en_US")
+		self.assertEqual(by_id["wamid.tpl"]["content"], "[Template: order_update] Nagaraju, ORD-42")
+		self.assertEqual(by_id["wamid.btn"]["content"], "Yes, confirm")
+		self.assertEqual(by_id["wamid.interactive_reply"]["content"], "Proceed")
+		self.assertEqual(by_id["wamid.interactive_out"]["content"], "Menu\nChoose an option\nReply below")
+		self.assertEqual(by_id["wamid.react"]["content"], "👍")
+		self.assertEqual(by_id["wamid.react"]["reaction"], "👍")
+		self.assertEqual(by_id["wamid.react"]["context_message_id"], "wamid.tpl")
+		self.assertEqual(by_id["wamid.loc"]["content"], "[Location] Office - 123 Main St")
+		self.assertEqual(by_id["wamid.contact"]["content"], "[Contact] Alice")
+		self.assertEqual(by_id["wamid.order"]["content"], "[Order: 1 item(s)]")
+		self.assertEqual(by_id["wamid.doc"]["content"], "[document]")
+		self.assertEqual(by_id["wamid.doc"]["media_id"], "media-1")
+		self.assertEqual(by_id["wamid.doc"]["media_url"], "invoice.pdf")
+		self.assertIn("[unsupported]", by_id["wamid.unsup"]["content"])
+
+	def test_resolve_template_renders_body_parameters(self):
+		fake_db = unittest.mock.MagicMock()
+		fake_db.exists.return_value = True
+		fake_db.get_value.return_value = {"name": "WA-TPL-1", "message": "Hi, your order {{1}} is ready."}
+		with patch.object(coexistence.frappe, "db", fake_db):
+			name, rendered = coexistence._resolve_template(
+				"ACC",
+				{
+					"is_template": 1,
+					"template_name": "order_update",
+					"template_language": "en_US",
+					"template_body_parameters": '["ORD-42"]',
+					"content": "[Template: order_update] ORD-42",
+				},
+			)
+		self.assertEqual(name, "WA-TPL-1")
+		self.assertEqual(rendered, "Hi, your order ORD-42 is ready.")
