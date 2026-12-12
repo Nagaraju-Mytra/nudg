@@ -1,6 +1,6 @@
 <script setup lang="ts">
 import { computed, onMounted, ref, watch } from 'vue'
-import { Alert, Avatar, Badge, Button, call, Checkbox, Dialog, dialog, FormControl, ItemListRow, Password, TabButtons, TextInput, toast } from 'frappe-ui'
+import { Alert, Avatar, Badge, Button, call, Checkbox, Dialog, dialog, FormControl, ItemListRow, Password, Select, TabButtons, TextInput, toast } from 'frappe-ui'
 import { NumberCard } from 'frappe-ui/charts'
 import AccountSelect from '@/components/AccountSelect.vue'
 import DeskCard from '@/components/desk/DeskCard.vue'
@@ -199,7 +199,7 @@ watch([() => props.tab, tabOptions], ([tab, options]) => {
   activeTab.value = options.find((option) => option.value === tab)?.value || 'replies'
 }, { immediate: true })
 
-function selectTab(value: string | number) {
+function selectTab(value: unknown) {
   const option = tabOptions.value.find((tab) => tab.value === value)
   if (!option) return
   activeTab.value = option.value
@@ -280,7 +280,7 @@ async function checkAccountHealth(retrySubscribe = false) {
     })
     accountDiagnostics.value = res
     if (res?.ready && (!res.issues || res.issues.length === 0)) {
-      toast.success('All live Meta checks passed.')
+      toast.success('Meta configuration checks passed.')
     } else if (res?.issues?.length) {
       toast.warning(res.issues[0].title)
     }
@@ -626,78 +626,10 @@ watch(
   },
 )
 
-const webhookLoading = ref(false)
-const webhookSaving = ref(false)
-const webhookCallbackUrl = ref('')
-const webhookVerifyToken = ref('')
-const webhookSecret = ref('')
-const hasWebhookSecret = ref(false)
-
-async function loadWebhookSettings() {
-  if (desk.mode.value !== 'live' || !isManager.value || webhookLoading.value) return
-  webhookLoading.value = true
-  try {
-    const res = await call<{
-      webhook_verify_token?: string
-      has_webhook_secret?: boolean
-      callback_method?: string
-    }>('nudg.desk_api.get_whatsapp_settings')
-    const method = res?.callback_method || 'whatsapp.whatsapp.webhook.handler'
-    webhookCallbackUrl.value = `${window.location.origin}/api/method/${method}`
-    webhookVerifyToken.value = res?.webhook_verify_token || ''
-    hasWebhookSecret.value = Boolean(res?.has_webhook_secret)
-    webhookSecret.value = ''
-  } catch {
-    // Non-system-manager managers may not have WA Settings access
-  } finally {
-    webhookLoading.value = false
-  }
-}
-
-function generateVerifyToken() {
-  const bytes = new Uint8Array(16)
-  window.crypto.getRandomValues(bytes)
-  webhookVerifyToken.value = Array.from(bytes, (b) => b.toString(16).padStart(2, '0')).join('')
-}
-
-async function copyWebhookField(label: string, value: string) {
-  if (!value) return
-  try {
-    await navigator.clipboard.writeText(value)
-    toast.success(`${label} copied.`)
-  } catch {
-    toast.error(`Could not copy ${label.toLowerCase()}.`)
-  }
-}
-
-async function saveWebhookSettings() {
-  if (desk.mode.value !== 'live' || webhookSaving.value) return
-  webhookSaving.value = true
-  try {
-    const res = await call<{
-      webhook_verify_token?: string
-      has_webhook_secret?: boolean
-      callback_method?: string
-    }>('nudg.desk_api.save_whatsapp_settings', {
-      webhook_verify_token: webhookVerifyToken.value.trim(),
-      ...(webhookSecret.value.trim() ? { webhook_secret: webhookSecret.value.trim() } : {}),
-    })
-    webhookVerifyToken.value = res?.webhook_verify_token || webhookVerifyToken.value.trim()
-    hasWebhookSecret.value = Boolean(res?.has_webhook_secret)
-    webhookSecret.value = ''
-    toast.success('Webhook settings saved.')
-  } catch (caught) {
-    toast.error(errorText(caught, 'Could not save webhook settings.'))
-  } finally {
-    webhookSaving.value = false
-  }
-}
-
 onMounted(() => {
   desk.load()
   load()
   loadTeamMembers()
-  void loadWebhookSettings()
 })
 </script>
 
@@ -718,7 +650,9 @@ onMounted(() => {
     </template>
 
     <template #tabs>
+      <Select class="sm:hidden" aria-label="Workspace settings section" :model-value="activeTab" :options="tabOptions" @update:model-value="selectTab" />
       <TabButtons
+        class="hidden sm:flex"
         :model-value="activeTab"
         :options="tabOptions"
         variant="underline"
@@ -906,80 +840,6 @@ onMounted(() => {
               label="Edit"
               @click="startAccountEdit(account)"
             />
-          </div>
-        </DeskCard>
-        <DeskCard
-          v-if="isManager"
-        >
-          <div class="flex flex-col gap-4">
-            <div class="flex flex-wrap items-center justify-between gap-2 border-b border-outline-gray-2 pb-3">
-              <div>
-                <h2 class="text-base font-bold text-ink-gray-9">Connect to Meta (Webhook)</h2>
-                <p class="mt-0.5 text-xs text-ink-gray-5">
-                  Configure the Callback URL, Verify Token, and Meta App Secret in your Meta App Dashboard.
-                </p>
-              </div>
-              <Badge
-                :theme="hasWebhookSecret && webhookVerifyToken ? 'green' : 'amber'"
-                variant="subtle"
-                :label="hasWebhookSecret && webhookVerifyToken ? 'Configured' : 'Needs setup'"
-              />
-            </div>
-
-            <div class="grid gap-4 sm:grid-cols-2">
-              <div class="sm:col-span-2">
-                <label class="mb-1 block text-xs font-medium text-ink-gray-7">Callback URL</label>
-                <div class="flex items-center gap-2">
-                  <TextInput :model-value="webhookCallbackUrl" readonly class="flex-1 font-mono text-xs" />
-                  <Button
-                    variant="subtle"
-                    size="sm"
-                    label="Copy"
-                    @click="copyWebhookField('Callback URL', webhookCallbackUrl)"
-                  />
-                </div>
-              </div>
-
-              <div>
-                <label class="mb-1 block text-xs font-medium text-ink-gray-7">Verify Token</label>
-                <div class="flex items-center gap-2">
-                  <TextInput
-                    v-model="webhookVerifyToken"
-                    placeholder="Enter or generate verify token"
-                    class="flex-1 font-mono text-xs"
-                  />
-                  <Button variant="subtle" size="sm" label="Generate" @click="generateVerifyToken" />
-                  <Button
-                    variant="subtle"
-                    size="sm"
-                    label="Copy"
-                    :disabled="!webhookVerifyToken"
-                    @click="copyWebhookField('Verify Token', webhookVerifyToken)"
-                  />
-                </div>
-              </div>
-
-              <div>
-                <label class="mb-1 block text-xs font-medium text-ink-gray-7">
-                  Webhook Secret (Meta App Secret)
-                </label>
-                <Password
-                  v-model="webhookSecret"
-                  :placeholder="hasWebhookSecret ? 'Saved (leave blank to keep)' : 'Paste Meta App Secret'"
-                />
-              </div>
-            </div>
-
-            <div class="flex justify-end">
-              <Button
-                variant="solid"
-                theme="green"
-                size="sm"
-                :loading="webhookSaving"
-                label="Save Webhook Settings"
-                @click="saveWebhookSettings"
-              />
-            </div>
           </div>
         </DeskCard>
       </template>

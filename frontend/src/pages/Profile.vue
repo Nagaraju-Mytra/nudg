@@ -16,9 +16,7 @@ const settings = computed(() => [
     { label: 'Team & Agents', icon: 'lucide-users', route: { path: '/settings', query: { tab: 'team' } } },
     { label: 'WhatsApp Accounts', icon: 'lucide-smartphone', route: { path: '/settings', query: { tab: 'profile' } } },
     { label: 'Routing & Assignment', icon: 'lucide-route', route: { path: '/settings', query: { tab: 'routing' } } },
-    ...(capabilities.value.whatsapp
-      ? [{ label: 'Automation & AI', icon: 'lucide-bot', route: { path: '/automation' } }]
-      : []),
+    { label: 'Automation', icon: 'lucide-bot', route: { path: '/automation' } },
 
   ] : []),
   ...(session.isManager ? [{ label: 'Channels', icon: 'lucide-plug', route: { path: '/integrations' } }] : []),
@@ -32,7 +30,6 @@ const settings = computed(() => [
 
       <div class="flex flex-col items-center gap-2 text-center">
         <Avatar :label="name" :image="photo" size="3xl" class="size-30 shadow-sm" aria-hidden="true" />
-        <p class="mt-3 max-w-full break-words text-5xl-semibold text-ink-gray-9">{{ name }}</p>
         <Button v-if="session.isLive" variant="ghost" size="lg" label="View profile" href="/me" target="_self" />
       </div>
 

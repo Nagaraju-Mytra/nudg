@@ -1212,20 +1212,16 @@ watch(
           :label="form.recipient_type === 'WA Profile' ? 'Profile' : 'Recipient list'"
           :options="recipientOptions"
         />
-        <div class="grid grid-cols-3 gap-3">
+        <div class="grid gap-3 sm:grid-cols-3">
           <FormControl v-model="form.start_date" type="date" label="Start date" />
           <FormControl :model-value="previewEnd" type="date" label="End date" disabled />
           <FormControl v-model="form.trigger_time" type="time" label="Trigger time" />
         </div>
-        <label class="flex items-start gap-2 text-sm text-ink-gray-8">
-          <Checkbox v-model="form.stop_on_reply" class="mt-0.5" />
-          <span>
-            <span class="font-medium">Stop on customer reply</span>
-            <span class="mt-0.5 block text-xs text-ink-gray-5">
-              After a step is sent, any reply ticks Unsubscribed for that phone on this campaign and on the recipient list. Later messages are skipped. Nothing is sent back to the customer.
-            </span>
-          </span>
-        </label>
+        <Checkbox
+          v-model="form.stop_on_reply"
+          label="Stop on customer reply"
+          description="After a step is sent, a reply unsubscribes the number from this campaign and its recipient list. Later messages are skipped."
+        />
       </div>
       <template #actions>
         <div class="flex justify-end gap-2">

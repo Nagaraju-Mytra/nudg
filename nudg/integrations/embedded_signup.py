@@ -14,6 +14,8 @@ import requests
 import frappe
 from frappe import _
 
+from nudg.integrations.webhook import _read_webhook_secret
+
 GRAPH_DEFAULT = "v26.0"
 SETTINGS_DOCTYPE = "WA Signup Settings"
 LEGACY_SETTINGS_DOCTYPE = "WhatsApp Signup Settings"
@@ -123,30 +125,6 @@ def public_config() -> dict[str, Any]:
 		"has_secret": has_secret,
 		"missing": missing,
 	}
-
-
-def save_settings(app_id: str, config_id: str, app_secret: str | None = None, graph_api_version: str | None = None) -> dict[str, Any]:
-	app_id = (app_id or "").strip()
-	config_id = (config_id or "").strip()
-	version = (graph_api_version or GRAPH_DEFAULT).strip() or GRAPH_DEFAULT
-	if not app_id.isdigit():
-		frappe.throw(_("Enter the numeric Meta App ID."))
-	if not config_id.isdigit():
-		frappe.throw(_("Enter the numeric Embedded Signup configuration ID."))
-	if not version.startswith("v"):
-		frappe.throw(_("Graph API version should look like v26.0."))
-
-	doc = frappe.get_single(SETTINGS_DOCTYPE)
-	doc.enabled = 1
-	doc.app_id = app_id
-	doc.config_id = config_id
-	doc.graph_api_version = version
-	secret = (app_secret or "").strip()
-	if secret:
-		doc.app_secret = secret
-	doc.save(ignore_permissions=True)
-	frappe.db.commit()
-	return public_config()
 
 
 def complete_signup(
@@ -837,9 +815,7 @@ def diagnose_connection(
 
 	try:
 		if frappe.db.exists("DocType", "WA Settings"):
-			checks["webhook_signature_configured"] = bool(
-				frappe.db.get_single_value("WA Settings", "webhook_secret")
-			)
+			checks["webhook_signature_configured"] = bool(_read_webhook_secret().strip())
 			verify_token = frappe.db.get_single_value("WA Settings", "webhook_verify_token")
 			if not verify_token:
 				checks["webhook_verify_configured"] = False
@@ -850,7 +826,7 @@ def diagnose_connection(
 						"code": None,
 						"title": _("Webhook Verify Token is not set in WA Settings"),
 						"detail": _("WA Settings.webhook_verify_token is empty on this site."),
-						"action": _("Set the Webhook Verify Token in WA Settings to match your Meta App webhook configuration."),
+						"action": _("Ask your site administrator to verify the Meta webhook configuration."),
 					}
 				)
 	except Exception:
@@ -862,8 +838,20 @@ def diagnose_connection(
 			"code": None,
 			"title": _("Meta webhook signature verification is unavailable"),
 			"detail": _("This site needs the Meta App Secret to accept inbound WhatsApp events."),
-			"action": _("Set Webhook Secret under Settings → WABA Profile."),
+			"action": _("Ask your site administrator to configure the Meta App Secret in WA Settings."),
 		})
+
+	if token and (not waba_id or not app_id):
+		issues.append(
+			{
+				"step": "webhook_subscription",
+				"severity": "error",
+				"code": None,
+				"title": _("Webhook subscription could not be verified"),
+				"detail": _("The WhatsApp Business Account ID or Meta App ID is missing."),
+				"action": _("Verify the IDs on the WhatsApp account or reconnect through Embedded Signup."),
+			}
+		)
 
 	if phone_number_id and token:
 		try:
@@ -900,7 +888,7 @@ def diagnose_connection(
 			if not any(i.get("step") == "phone_registration" for i in issues):
 				issues.append(classify_meta_issue("phone_status", exc))
 
-	if waba_id and token:
+	if waba_id and app_id and token:
 		try:
 			subs = _graph(
 				"GET",
@@ -917,7 +905,7 @@ def diagnose_connection(
 				sub_id = str(app_data.get("id") or row.get("id") or "")
 				sub_name = str(app_data.get("name") or row.get("name") or sub_id)
 				override_uri = str(row.get("override_callback_uri") or "")
-				if app_id and sub_id == str(app_id):
+				if sub_id == str(app_id):
 					app_found = True
 					if override_uri:
 						checks["override_callback_uri"] = override_uri

@@ -35,18 +35,6 @@ def _require_manager():
 	frappe.throw(_("Only a WhatsApp Manager can do this."), frappe.PermissionError)
 
 
-def _require_system_manager():
-	"""WA Settings is one row for the whole site. Only Administrator and System Manager may read or change it."""
-	_require_login()
-	user = frappe.session.user
-	if user == "Administrator":
-		return
-	roles = frappe.get_roles(user) if hasattr(frappe, "get_roles") else []
-	if isinstance(roles, (list, tuple, set)) and "System Manager" in roles:
-		return
-	frappe.throw(_("Only a System Manager can change site WhatsApp settings."), frappe.PermissionError)
-
-
 @frappe.whitelist()
 def list_catalogs(account: str | None = None, start: int | None = 0, limit: int | None = None) -> list:
 	_require_manager()
@@ -451,19 +439,6 @@ def add_conversation_note(profile: str, note_text: str) -> dict:
 	"""Save an internal note. It is stored as a Comment and is never sent on WhatsApp."""
 	_require_login()
 	return assignments.add_conversation_note(profile, note_text)
-
-
-@frappe.whitelist()
-def get_webhook_setup() -> dict:
-	"""Callback path and the site verify token for Meta. Managers only."""
-	_require_manager()
-	token = ""
-	if frappe.db.exists("DocType", "WA Settings"):
-		token = frappe.db.get_single_value("WA Settings", "webhook_verify_token") or ""
-	return {
-		"callback_method": "whatsapp.whatsapp.webhook.handler",
-		"verify_token": token,
-	}
 
 
 @frappe.whitelist()
@@ -1063,59 +1038,6 @@ def update_whatsapp_account(
 
 
 @frappe.whitelist()
-def get_whatsapp_settings() -> dict:
-	"""Site WA Settings. The webhook secret is never returned. System Manager only."""
-	_require_system_manager()
-	if not frappe.db.exists("DocType", "WA Settings"):
-		return {"callback_method": "whatsapp.whatsapp.webhook.handler"}
-	doc = frappe.get_single("WA Settings")
-	default_acc = ""
-	if doc.meta.has_field("default_account"):
-		default_acc = doc.get("default_account") or ""
-	elif frappe.db.exists("DocType", "WA Account") and frappe.db.has_column("WA Account", "is_default"):
-		default_acc = frappe.db.get_value("WA Account", {"is_default": 1}, "name") or ""
-	return {
-		"default_account": default_acc,
-		"whatsapp_api_url": doc.whatsapp_api_url or "",
-		"whatsapp_api_version": doc.whatsapp_api_version or "",
-		"webhook_verify_token": doc.webhook_verify_token or "",
-		"has_webhook_secret": bool(doc.webhook_secret),
-		"callback_method": "whatsapp.whatsapp.webhook.handler",
-	}
-
-
-@frappe.whitelist()
-def save_whatsapp_settings(
-	default_account: str | None = None,
-	whatsapp_api_url: str | None = None,
-	whatsapp_api_version: str | None = None,
-	webhook_verify_token: str | None = None,
-	webhook_secret: str | None = None,
-) -> dict:
-	"""Save site WhatsApp settings from Nudg. An empty secret keeps the current one."""
-	_require_system_manager()
-	if not frappe.db.exists("DocType", "WA Settings"):
-		frappe.throw(_("WhatsApp Settings is not installed."))
-	account = (default_account or "").strip()
-	if account:
-		_assert_account_access(account)
-	doc = frappe.get_single("WA Settings")
-	if default_account is not None and doc.meta.has_field("default_account"):
-		doc.default_account = account or None
-	if whatsapp_api_url is not None:
-		doc.whatsapp_api_url = (whatsapp_api_url or "").strip() or "https://graph.facebook.com"
-	if whatsapp_api_version is not None:
-		doc.whatsapp_api_version = (whatsapp_api_version or "").strip() or "v26.0"
-	if webhook_verify_token is not None:
-		doc.webhook_verify_token = (webhook_verify_token or "").strip()
-	secret = (webhook_secret or "").strip()
-	if secret:
-		doc.webhook_secret = secret
-	doc.save(ignore_permissions=True)
-	return get_whatsapp_settings()
-
-
-@frappe.whitelist()
 def save_quick_reply(
 	title: str,
 	body: str,
@@ -1512,20 +1434,6 @@ def get_embedded_signup_config() -> dict:
 	from nudg.integrations.embedded_signup import public_config
 
 	return public_config()
-
-
-@frappe.whitelist()
-def save_embedded_signup_settings(
-	app_id: str,
-	config_id: str,
-	app_secret: str | None = None,
-	graph_api_version: str | None = None,
-) -> dict:
-	"""Store the Meta app id, Embedded Signup configuration id, and app secret."""
-	_require_manager()
-	from nudg.integrations.embedded_signup import save_settings
-
-	return save_settings(app_id, config_id, app_secret, graph_api_version)
 
 
 @frappe.whitelist()

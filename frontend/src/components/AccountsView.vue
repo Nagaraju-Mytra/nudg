@@ -147,12 +147,7 @@ async function refreshStatus(account: Account) {
     </div>
 
     <Dialog v-model="showConnectModal" title="Connect WhatsApp">
-      <div class="py-1">
-        <p class="text-sm text-ink-gray-7">Choose how to connect this number.</p>
-        <div class="mt-4">
-          <EmbeddedSignup @connected="onConnected" @manual="showCredentialsModal = true" />
-        </div>
-      </div>
+      <EmbeddedSignup @connected="onConnected" @manual="showConnectModal = false; showCredentialsModal = true" />
       <template #actions>
         <div class="flex w-full justify-end">
           <Button variant="subtle" label="Close" @click="showConnectModal = false" />

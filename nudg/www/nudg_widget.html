@@ -7,7 +7,7 @@
   <style>
     * { box-sizing: border-box; margin: 0; padding: 0; }
     body { font-family: system-ui, -apple-system, sans-serif; background: #f8fafc; color: #0f172a; height: 100vh; display: flex; flex-direction: column; }
-    .header { padding: 14px 16px; color: #fff; display: flex; align-items: center; justify-content: space-between; background: #16a34a; shrink: 0; }
+    .header { padding: 14px 16px; color: #fff; display: flex; align-items: center; justify-content: space-between; background: #16a34a; flex-shrink: 0; }
     .header h1 { font-size: 15px; font-weight: 600; }
     .header p { font-size: 12px; opacity: .9; margin-top: 2px; }
     .close-btn { background: transparent; border: none; color: #fff; font-size: 20px; cursor: pointer; line-height: 1; padding: 2px 6px; }
@@ -22,7 +22,16 @@
     .msg-row.out .bubble { background: #fff; color: #0f172a; border: 1px solid #e2e8f0; border-bottom-left-radius: 4px; }
     .prechat { padding: 10px 12px; display: flex; flex-direction: column; gap: 8px; background: #fff; border-top: 1px solid #e2e8f0; }
     .prechat-title { font-size: 12px; font-weight: 600; color: #475569; }
-    .prechat-row { display: flex; gap: 8px; }
+    .prechat-row { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 8px; }
+    .prechat input, .composer input { min-width: 0; }
+    .header > div { min-width: 0; overflow-wrap: anywhere; }
+    .close-btn, .composer button { flex-shrink: 0; }
+    .handoff { display: grid; gap: 4px; padding: 10px 12px; background: #fff; border-top: 1px solid #e2e8f0; }
+    .handoff[hidden] { display: none; }
+    .handoff a { color: #166534; font-weight: 600; font-size: 13px; width: fit-content; }
+    .handoff p, .send-error { font-size: 12px; color: #475569; }
+    .send-error { padding: 0 12px 8px; background: #fff; color: #991b1b; }
+    @media (max-width: 360px) { .prechat-row { grid-template-columns: minmax(0, 1fr); } }
     .prechat input, .composer input { width: 100%; padding: 9px 11px; border: 1px solid #cbd5e1; border-radius: 8px; font-size: 13px; outline: none; }
     .prechat input:focus, .composer input:focus { border-color: #16a34a; }
     .btn { padding: 9px 14px; border: none; border-radius: 8px; color: #fff; background: #16a34a; font-weight: 600; cursor: pointer; font-size: 13.5px; }
@@ -53,40 +62,58 @@
   <div class="prechat" id="prechatBox" style="display:none;">
     <div class="prechat-title">Introduce yourself so we can reply</div>
     <div class="prechat-row">
-      <input type="text" id="pcName" placeholder="Your name" />
-      <input type="email" id="pcEmail" placeholder="Email address" />
+      <input type="text" id="pcName" aria-label="Your name" placeholder="Your name" />
+      <input type="email" id="pcEmail" aria-label="Email address" placeholder="Email address" />
     </div>
   </div>
 
   <form class="composer" id="composerForm">
-    <input type="text" id="msgInput" placeholder="Write a message..." autocomplete="off" />
+    <input type="text" id="msgInput" aria-label="Message" placeholder="Write a message..." autocomplete="off" />
     <button class="btn" type="submit" id="sendBtn">Send</button>
   </form>
+
+  <p class="send-error" id="sendError" role="alert" hidden></p>
+  <div class="handoff" id="handoff" hidden>
+    <a id="whatsappLink" target="_blank" rel="noopener noreferrer">Continue on WhatsApp</a>
+    <p>Opens a new WhatsApp chat. Your website messages stay here.</p>
+  </div>
 
   <script>
     (function () {
       var token = {{ website_token | tojson }};
+      var csrfToken = {{ csrf_token | tojson }};
       var sessionKey = "nudg_widget_session_" + token;
       var seenKey = "nudg_widget_seen_" + token;
-      var sessionToken = localStorage.getItem(sessionKey) || "";
+      var sessionToken = readStorage(sessionKey) || "";
       var hasConversation = false;
       var isIdentified = false;
       var isWidgetOpen = false;
       var lastOutCount = 0;
-      var seenOutCount = Number(localStorage.getItem(seenKey) || 0);
+      var seenOutCount = Number(readStorage(seenKey) || 0);
       var config = {};
       var currentMessages = [];
       var lastCreation = "";
       var pollTimer = null;
       var pollInFlight = false;
 
+      function readStorage(key) {
+        try { return localStorage.getItem(key); } catch { return null; }
+      }
+
+      function saveStorage(key, value) {
+        try { localStorage.setItem(key, value); } catch {}
+      }
+
       function api(method, args) {
         return fetch("/api/method/nudg.widget_api." + method, {
           method: "POST",
-          headers: { "Content-Type": "application/json" },
+          headers: { "Content-Type": "application/json", ...(csrfToken ? { "X-Frappe-CSRF-Token": csrfToken } : {}) },
           body: JSON.stringify(args || {}),
-        }).then(function (r) { return r.json(); }).then(function (d) {
-          if (d.exc) throw new Error(d._server_messages || "Request failed");
+        }).then(function (r) {
+          if (!r.ok) throw new Error("Request failed");
+          return r.json();
+        }).then(function (d) {
+          if (d.exc || !d.message) throw new Error("Request failed");
           return d.message;
         });
       }
@@ -144,7 +171,7 @@
 
         if (isWidgetOpen) {
           seenOutCount = lastOutCount;
-          localStorage.setItem(seenKey, String(seenOutCount));
+          saveStorage(seenKey, String(seenOutCount));
           window.parent.postMessage({ type: "nudg:unread", count: 0 }, "*");
         } else {
           if (seenOutCount > lastOutCount) seenOutCount = lastOutCount;
@@ -221,11 +248,12 @@
       });
 
       window.addEventListener("message", function (event) {
+        if (event.source !== window.parent) return;
         var d = event.data || {};
         if (d.type === "nudg:opened") {
           isWidgetOpen = true;
           seenOutCount = lastOutCount;
-          localStorage.setItem(seenKey, String(seenOutCount));
+          saveStorage(seenKey, String(seenOutCount));
           window.parent.postMessage({ type: "nudg:unread", count: 0 }, "*");
           var el = document.getElementById("messages");
           el.scrollTop = el.scrollHeight;
@@ -236,11 +264,11 @@
           schedulePoll();
         }
         if (d.type === "nudg:setUser" && d.identifier && sessionToken) {
-          api("set_user", Object.assign({ website_token: token, session_token: sessionToken, identifier: d.identifier }, d.payload || {}))
+          api("set_user", Object.assign({}, d.payload || {}, { website_token: token, session_token: sessionToken, identifier: d.identifier }))
             .then(function (res) {
               if (res.session_token) {
                 sessionToken = res.session_token;
-                localStorage.setItem(sessionKey, sessionToken);
+                saveStorage(sessionKey, sessionToken);
                 isIdentified = true;
                 poll();
               }
@@ -263,21 +291,29 @@
           }
           preChat = { name: nameVal, email: emailVal };
         }
-        input.value = "";
-        var optimistic = currentMessages.concat([{
-          content: body,
-          sent_or_received: "Received",
-          sender_full_name: "You",
-          creation: new Date().toISOString(),
-        }]);
-        renderMessages(optimistic, "Open", null, isIdentified || !!preChat);
-
+        var sendButton = document.getElementById("sendBtn");
+        var sendError = document.getElementById("sendError");
+        if (!sessionToken || sendButton.disabled) return;
+        sendButton.disabled = true;
+        sendError.hidden = true;
         api("send_message", {
           website_token: token,
           session_token: sessionToken,
           body: body,
           pre_chat: preChat,
-        }).then(function () { poll(false); });
+        }).then(function (result) {
+          if (input.value.trim() === body) input.value = "";
+          var pollCursor = lastCreation;
+          var list = mergeMessages(result.message ? [result.message] : []);
+          lastCreation = pollCursor;
+          renderMessages(list, result.status, null, isIdentified || !!preChat);
+          poll();
+        }).catch(function () {
+          sendError.textContent = "Message could not be sent. Try again, or use WhatsApp if available.";
+          sendError.hidden = false;
+        }).finally(function () {
+          sendButton.disabled = false;
+        });
       });
 
       var starsEl = document.getElementById("stars");
@@ -298,12 +334,17 @@
       ]).then(function (results) {
         config = results[0] || {};
         sessionToken = results[1].session_token;
-        localStorage.setItem(sessionKey, sessionToken);
+        saveStorage(sessionKey, sessionToken);
         var color = config.widget_color || "#16a34a";
         document.getElementById("hdr").style.background = color;
         document.getElementById("sendBtn").style.background = color;
         document.getElementById("title").textContent = config.welcome_title || "Support";
         document.getElementById("tagline").textContent = config.welcome_tagline || "";
+        var whatsappLink = document.getElementById("whatsappLink");
+        if (typeof config.whatsapp_url === "string" && config.whatsapp_url.startsWith("https://wa.me/")) {
+          whatsappLink.href = config.whatsapp_url;
+          document.getElementById("handoff").hidden = false;
+        }
         window.parent.postMessage({ type: "nudg:theme", color: color }, "*");
         poll(true);
       });

@@ -101,9 +101,7 @@ class ChatbotProcessor:
 			return
 
 		from nudg.chatbot.keyword_matcher import KeywordMatcher
-		from nudg.chatbot.session_manager import SessionManager
 
-		session_mgr = SessionManager(self.phone_number, self.account)
 		keyword_matcher = KeywordMatcher(self.account)
 
 		keyword = keyword_matcher.match(self.message_text)
@@ -112,20 +110,6 @@ class ChatbotProcessor:
 			if response:
 				self.send_response(response)
 				return
-
-		if settings.enable_ai:
-			try:
-				from nudg.chatbot.ai_responder import AIResponder
-
-				reply = AIResponder(settings, phone_number=self.phone_number).generate_response(
-					self.message_text,
-					session_mgr.get_conversation_history(),
-				)
-				if reply:
-					self.send_response(reply)
-					return
-			except Exception:
-				frappe.log_error(title="Chatbot AI fallback failed")
 
 		if settings.default_response:
 			self.send_response(settings.default_response)

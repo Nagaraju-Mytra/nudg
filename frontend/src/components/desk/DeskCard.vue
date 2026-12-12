@@ -35,7 +35,7 @@ withDefaults(
       tone === 'accent'
         ? 'border-outline-green-2 bg-surface-green-1'
         : 'border-outline-gray-1 bg-surface-elevation-2',
-      padding ? 'p-5' : '',
+      padding ? 'p-4 sm:p-5' : '',
       interactive || as === 'a' || as === 'button'
         ? 'transition-colors hover:border-outline-gray-3 hover:bg-surface-gray-1'
         : '',
@@ -46,7 +46,7 @@ withDefaults(
       v-if="title || $slots.header || $slots.actions"
       class="mb-3 flex flex-wrap items-start justify-between gap-3 border-b border-outline-gray-1 pb-3"
     >
-      <div class="min-w-0">
+      <div class="min-w-0 flex-1 basis-full sm:basis-auto">
         <slot name="header">
           <h3
             v-if="title"

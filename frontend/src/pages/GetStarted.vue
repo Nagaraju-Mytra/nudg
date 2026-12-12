@@ -1,15 +1,16 @@
 <script setup lang="ts">
-import { computed, ref } from 'vue'
+import { computed, ref, watch } from 'vue'
 import { useRoute, useRouter } from 'vue-router'
 import { Alert, Badge, Button, Checkbox, ItemListRow, call } from 'frappe-ui'
 import DeskPage from '@/components/desk/DeskPage.vue'
 import DeskCard from '@/components/desk/DeskCard.vue'
-import { capabilities, selectedChannels } from '@/stores/channels'
+import { selectedChannels, workspaceChannels } from '@/stores/channels'
 import { errorText } from '@/utils/errors'
 
 const route = useRoute()
 const router = useRouter()
 const choosing = computed(() => route.query.choose === '1')
+const guided = computed(() => route.query.setup === '1')
 const options = [
   { id: 'whatsapp', label: 'WhatsApp Business', icon: 'lucide-message-circle', detail: 'Reply to customers on WhatsApp.', tab: 'whatsapp' },
   { id: 'web_widget', label: 'Website Live Chat', icon: 'lucide-globe', detail: 'Add a chat widget to your website.', tab: 'widget' },
@@ -20,6 +21,14 @@ const error = ref('')
 const steps = computed(() => options.filter((option) =>
   !selectedChannels.value?.length || selectedChannels.value.includes(option.id),
 ))
+const connected = (id: (typeof options)[number]['id']) => workspaceChannels.value.some((channel) =>
+  channel.channel_type === id && channel.status === 'Active',
+)
+const nextStep = computed(() => steps.value.find((option) => !connected(option.id)))
+
+watch(choosing, (value) => {
+  if (value) choice.value = new Set(selectedChannels.value || [])
+})
 
 function setChoice(id: (typeof options)[number]['id'], checked: boolean | 0 | 1 | undefined) {
   const next = new Set(choice.value)
@@ -38,7 +47,7 @@ async function finish(skip = false) {
       await call('nudg.channels.save_channel_preferences', { selected })
     }
     selectedChannels.value = selected
-    await router.push('/')
+    await router.push(skip ? '/' : '/get-started?setup=1')
   } catch (caught) {
     error.value = errorText(caught, 'Could not save your channel choices.')
   } finally {
@@ -51,7 +60,7 @@ async function finish(skip = false) {
   <DeskPage variant="scroll">
     <div class="mx-auto max-w-xl space-y-4">
       <template v-if="choosing">
-        <p class="text-sm text-ink-gray-6">Step 2 of 2</p>
+        <p class="text-sm text-ink-gray-6">Step 2 of 3</p>
         <h2 class="text-xl-semibold text-ink-gray-9">Choose channels</h2>
         <p class="text-sm text-ink-gray-6">Select the channels you want to set up.</p>
         <Alert v-if="error" theme="red" :title="error" />
@@ -65,24 +74,36 @@ async function finish(skip = false) {
         </div>
         <div class="flex flex-wrap justify-end gap-2">
           <Button variant="ghost" label="Choose later" :disabled="saving" @click="finish(true)" />
-          <Button variant="solid" theme="green" label="Continue to workspace" :loading="saving" :disabled="!choice.size" @click="finish()" />
+          <Button variant="solid" theme="green" label="Continue to setup" :loading="saving" :disabled="!choice.size" @click="finish()" />
         </div>
       </template>
       <template v-else>
-        <DeskCard title="Getting started" description="Connect the channels your customers use.">
+        <p v-if="guided" class="text-sm text-ink-gray-6">Step 3 of 3</p>
+        <DeskCard :title="guided ? 'Set up your channels' : 'Getting started'" description="Connect the channels your customers use.">
           <div class="divide-y divide-outline-gray-1">
             <ItemListRow v-for="option in steps" :key="option.id" size="lg">
               <template #prefix><span :class="option.icon" class="size-4" aria-hidden="true" /></template>
               <span class="block text-sm font-medium">{{ option.label }}</span>
               <span class="mt-1 block text-xs text-ink-gray-6">{{ option.detail }}</span>
               <template #suffix>
-                <Badge v-if="capabilities[option.id]" label="Added" size="sm" />
-                <Button v-else :route="`/integrations?tab=${option.tab}`" variant="subtle" size="sm" label="Set up" :aria-label="`Set up ${option.label}`" />
+                <Badge v-if="connected(option.id)" label="Added" theme="green" size="sm" />
+                <Button
+                  v-else
+                  :route="`/integrations?tab=${option.tab}${guided ? '&setup=1' : ''}`"
+                  :variant="guided && nextStep?.id === option.id ? 'solid' : 'subtle'"
+                  :theme="guided && nextStep?.id === option.id ? 'green' : 'gray'"
+                  size="sm"
+                  :aria-label="`Set up ${option.label}`"
+                >Set up</Button>
               </template>
             </ItemListRow>
           </div>
         </DeskCard>
-        <Button route="/get-started?choose=1" variant="outline" label="Change channel choices" />
+        <div class="flex flex-wrap items-center justify-between gap-2">
+          <Button route="/get-started?choose=1" variant="ghost" label="Change channel choices" />
+          <Button v-if="guided && nextStep" route="/" variant="ghost" label="Finish setup later" />
+          <Button v-else-if="guided" route="/" variant="solid" theme="green" label="Go to workspace" />
+        </div>
       </template>
     </div>
   </DeskPage>

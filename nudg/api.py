@@ -1474,7 +1474,6 @@ def create_company(
 			"company_name": company_name,
 			"country": (country or "").strip() or None,
 			"currency": (currency or "").strip() or None,
-			"timezone": (timezone or "").strip() or None,
 			"industry": (industry or "").strip() or None,
 			"owner_user": user,
 			"status": "Active",

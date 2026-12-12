@@ -1,6 +1,6 @@
 <script setup lang="ts">
 import { computed, onMounted, onUnmounted, ref } from 'vue'
-import { Alert, Button, call, toast } from 'frappe-ui'
+import { Alert, Button, FormControl, call, toast } from 'frappe-ui'
 import { errorText } from '@/utils/errors'
 
 const emit = defineEmits<{ connected: []; manual: [] }>()
@@ -64,7 +64,12 @@ const status = ref('')
 const error = ref('')
 const pin = ref('')
 const busy = ref(false)
-const keepBusinessApp = ref(false)
+const connectionType = ref('cloud')
+const keepBusinessApp = computed(() => connectionType.value === 'business_app')
+const connectionOptions = [
+  { label: 'Cloud API', value: 'cloud' },
+  { label: 'Keep using the WhatsApp Business app', value: 'business_app' },
+]
 const checking = ref(false)
 const diagnostics = ref<SignupDiagnostics | null>(null)
 
@@ -279,7 +284,7 @@ async function recheckConnection() {
     })) as SignupDiagnostics
     diagnostics.value = res
     if (res.ready && res.issues.length === 0) {
-      status.value = `Connected ${res.account_name || account}. All live Meta checks passed.`
+      status.value = `Connected ${res.account_name || account}. Meta configuration checks passed.`
       toast.success(status.value)
       emit('connected')
     } else {
@@ -314,32 +319,34 @@ function loadFacebookSdk(app: string, version: string) {
 
 <template>
   <div>
-    <div class="flex flex-col items-center gap-3">
-      <label class="flex max-w-xs cursor-pointer items-start gap-2 text-left text-xs text-ink-gray-7">
-        <input v-model="keepBusinessApp" type="checkbox" class="mt-0.5" :disabled="busy" />
-        <span>Keep WhatsApp Business app (coexistence). Leave unchecked for Cloud API only.</span>
-      </label>
-      <Button
-        variant="solid"
-        theme="blue"
-        class="w-full max-w-xs justify-center"
-        loading-text="Connecting…"
-        :loading="busy"
-        :disabled="!config?.ready"
-        label="Login with Facebook"
-        @click="launchSignup"
+    <div class="space-y-3">
+      <FormControl
+        v-model="connectionType"
+        type="select"
+        label="Connection type"
+        :options="connectionOptions"
+        :disabled="busy"
+        :description="keepBusinessApp ? 'Use this for a number you already use in the Business app.' : 'Use this for a number you want to manage through the Cloud API.'"
       />
-      <p class="max-w-xs text-center text-xs text-ink-gray-6">
-        Cloud API is the default. Turn on coexistence only when this number should stay on the WhatsApp Business app.
-      </p>
-      <Button
-        variant="subtle"
-        class="w-full max-w-xs justify-center"
-        label="I already have credentials"
-        @click="emit('manual')"
-      />
+      <p v-if="unavailableReason" class="text-xs text-ink-gray-7">{{ unavailableReason }}</p>
+      <div class="grid gap-2">
+        <Button
+          variant="solid"
+          theme="blue"
+          loading-text="Connecting…"
+          :loading="busy"
+          :disabled="!config?.ready"
+          label="Continue with Facebook"
+          @click="launchSignup"
+        />
+        <Button
+          variant="subtle"
+          label="Enter existing credentials"
+          :disabled="busy"
+          @click="emit('manual')"
+        />
+      </div>
     </div>
-    <p v-if="unavailableReason" class="mt-3 text-center text-xs text-ink-gray-7">{{ unavailableReason }}</p>
     <p v-if="pin" class="mt-1 text-center text-sm font-medium text-ink-gray-8">Two-step PIN: {{ pin }}. Save it. It is not shown again.</p>
     <Alert
       v-if="error"

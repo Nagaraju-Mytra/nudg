@@ -31,7 +31,7 @@ function selectTab(value: unknown) {
 
 <template>
   <div class="flex h-full min-h-0 flex-col bg-surface-base">
-    <header class="shrink-0 overflow-x-auto border-b border-outline-gray-2 px-4 py-2">
+    <header v-if="route.query.setup !== '1'" class="shrink-0 overflow-x-auto border-b border-outline-gray-2 px-4 py-2">
       <Select class="md:hidden" :model-value="active === 'legacy' ? 'addons' : active" :options="tabs" aria-label="Channel settings" @update:model-value="selectTab" />
       <TabButtons class="hidden md:flex" :model-value="active === 'legacy' ? 'addons' : active" :options="tabs" aria-label="Channel settings" @update:model-value="selectTab" />
     </header>

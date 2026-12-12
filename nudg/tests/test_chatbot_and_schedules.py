@@ -8,7 +8,6 @@ from datetime import datetime, timedelta
 from types import SimpleNamespace
 from unittest.mock import patch
 
-from nudg.chatbot.ai_responder import phone_variants
 from nudg.chatbot.keyword_matcher import rule_matches
 from nudg.nudg.doctype.wa_campaign.wa_campaign import WACampaign
 from nudg.services.bulk import clean_mobile
@@ -45,10 +44,7 @@ class TestChatbotMatching(unittest.TestCase):
 		pattern = _Rule(keywords=r"ord-\d+", match_type="Regex", case_sensitive=0)
 		self.assertTrue(rule_matches(pattern, "see ORD-15"))
 
-	def test_phone_variants_and_mobile_cleanup(self):
-		variants = phone_variants("+1 415-555-1212")
-		self.assertIn("14155551212", variants)
-		self.assertIn("4155551212", variants)
+	def test_mobile_cleanup(self):
 		self.assertEqual(clean_mobile(" +1 (415) 555-1212 "), "+14155551212")
 
 	def test_schedule_is_due_once(self):

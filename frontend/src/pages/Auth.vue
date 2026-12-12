@@ -1,6 +1,6 @@
 <script setup lang="ts">
 import { computed, onMounted, ref } from 'vue'
-import { Alert, Button, FormControl, call } from 'frappe-ui'
+import { Alert, Button, Combobox, FormControl, call } from 'frappe-ui'
 import logoUrl from '@/assets/logo.svg'
 import { errorText } from '@/utils/errors'
 
@@ -12,9 +12,8 @@ const currencies = ref<string[]>([])
 
 const form = ref({
   company_name: '',
-  country: 'India',
+  country: 'India' as string | number | null,
   currency: 'INR',
-  timezone: typeof Intl !== 'undefined' ? Intl.DateTimeFormat().resolvedOptions().timeZone || '' : '',
   industry: '',
 })
 
@@ -56,9 +55,8 @@ async function submitCompany() {
   try {
     await call('nudg.api.create_company', {
       company_name: form.value.company_name.trim(),
-      country: form.value.country,
+      country: String(form.value.country || ''),
       currency: form.value.currency,
-      timezone: form.value.timezone.trim(),
       industry: form.value.industry.trim(),
     })
     window.location.href = '/nudg/get-started?choose=1'
@@ -79,21 +77,18 @@ async function submitCompany() {
     <main class="min-h-0 flex-1 overflow-y-auto px-4 py-8 sm:py-14">
       <div class="mx-auto max-w-lg space-y-5">
         <div class="space-y-2">
-          <p class="text-sm text-ink-gray-6">Step 1 of 2</p>
+          <p class="text-sm text-ink-gray-6">Step 1 of 3</p>
           <h1 class="text-2xl font-semibold text-ink-gray-9">Set up your company</h1>
           <p class="text-sm text-ink-gray-6">Create the workspace for your team.</p>
         </div>
         <Alert v-if="error" theme="red" :title="error" />
         <form class="space-y-4 rounded-4 border border-outline-gray-2 bg-surface-base p-4" @submit.prevent="submitCompany">
           <FormControl v-model="form.company_name" label="Company name" placeholder="Sundarban Spices" required />
-          <div class="grid gap-3 sm:grid-cols-2">
-            <FormControl v-model="form.country" type="select" label="Country" :options="countryOptions" />
-            <FormControl v-model="form.timezone" label="Time zone" placeholder="Asia/Kolkata" />
-          </div>
+          <Combobox v-model="form.country" label="Country" placeholder="Search countries" :options="countryOptions" />
           <details class="border-t border-outline-gray-2 pt-3">
             <summary class="cursor-pointer text-sm font-medium text-ink-gray-8">Company details</summary>
             <div class="mt-3 grid gap-3 sm:grid-cols-2">
-              <FormControl v-model="form.currency" type="select" label="Currency" :options="currencyOptions" />
+              <FormControl v-model="form.currency" type="combobox" label="Currency" placeholder="Search currencies" :options="currencyOptions" />
               <FormControl v-model="form.industry" label="Industry" />
             </div>
           </details>

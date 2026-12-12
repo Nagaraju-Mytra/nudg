@@ -32,12 +32,12 @@ withDefaults(
     >
       <div
         v-if="$slots.actions || $slots.badges"
-        class="mb-5 flex flex-wrap items-center justify-between gap-2"
+        class="mb-5 flex min-w-0 flex-wrap items-center justify-between gap-2"
       >
         <div v-if="$slots.badges" class="flex flex-wrap items-center gap-2">
           <slot name="badges" />
         </div>
-        <div v-if="$slots.actions" class="ml-auto flex flex-wrap items-center gap-2">
+        <div v-if="$slots.actions" class="ml-auto flex min-w-0 flex-wrap items-center gap-2">
           <slot name="actions" />
         </div>
       </div>

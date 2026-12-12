@@ -41,7 +41,6 @@ AGENT_LOCKED = (
 	"WA Recipient List",
 	"WA Chatbot",
 	"WA Keyword Reply",
-	"WA AI Context",
 )
 
 MANAGER_GRANTS = {
@@ -62,7 +61,6 @@ MANAGER_GRANTS = {
 	"WA Keyword Reply": ("read", "write", "create", "delete", "report", "print"),
 	"WA Chatbot Session": ("read", "write", "delete", "report", "print"),
 	"WA Agent Transfer": ("read", "write", "create", "delete", "report", "print"),
-	"WA AI Context": ("read", "write", "create", "delete", "report", "print"),
 }
 
 

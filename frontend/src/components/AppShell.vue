@@ -9,7 +9,6 @@ import {
   Button,
   call,
   DesktopShell,
-  Dialog,
   KeyboardShortcutsDialog,
   ItemListRow,
   MobileNav,
@@ -18,15 +17,22 @@ import {
   Sidebar,
   SidebarHeader,
   SidebarItem,
+  SidebarRail,
+  SidebarRailItem,
   SidebarSection,
-  TextInput,
   useKeyboardShortcut,
 } from 'frappe-ui'
+import {
+  CommandPalette,
+  CommandPaletteEmpty,
+  CommandPaletteGroup,
+  CommandPaletteInput,
+  CommandPaletteItem,
+  CommandPaletteList,
+} from 'frappe-ui/experimental'
 import WorkspaceHeader from '@/components/WorkspaceHeader.vue'
 import UserProfileMenu from '@/components/UserProfileMenu.vue'
 import DeskGate from '@/components/DeskGate.vue'
-import EmbeddedSignup from '@/components/EmbeddedSignup.vue'
-import ManualConnectDialog from '@/components/ManualConnectDialog.vue'
 import { isManager, useDesk } from '@/stores/desk'
 import { navGroups, shellNav } from '@/router'
 import { canOpenContacts } from '@/utils/directoryAccess'
@@ -83,7 +89,7 @@ const headerScopeLabel = computed(() => {
       || (type === 'whatsapp' ? 'WhatsApp' : 'Website chat')
   }
   if (
-    !route.meta.whatsappOnly &&
+    !route.meta.whatsappOnly && !route.meta.channelTool &&
     !['/conversations', '/contacts', '/analytics', '/logs', '/external-sites', '/settings'].includes(route.path)
   ) return ''
 
@@ -129,104 +135,46 @@ function isActive(path: string) {
   return route.path === path || route.path.startsWith(`${path}/`)
 }
 
-const showAccountModal = ref(false)
-const showCredentialsModal = ref(false)
 const shortcutsOpen = ref(false)
-const quickJumpOpen = ref(false)
-const quickJumpQuery = ref('')
+const searchOpen = ref(false)
 const moreOpen = ref(false)
 const keyboardOpen = ref(false)
 
-const quickJumpResults = computed(() => {
-  const q = quickJumpQuery.value.trim().toLowerCase()
-  const navMatches = visibleNav.value
-    .filter((item) => !q || item.label.toLowerCase().includes(q))
-    .map((item) => ({
-      id: `nav:${item.to}`,
-      label: item.label,
-      subtitle: 'Page',
-      icon: item.icon,
-      onSelect: () => {
-        quickJumpOpen.value = false
-        void router.push(item.to)
-      },
-    }))
+const searchChats = computed(() => (desk.inbox.value?.conversations || [])
+  .filter((row) => !sessionLive || workspaceChannels.value.some((channel) =>
+    channel.channel_type === 'whatsapp' && channel.id === row.profile.whatsapp_account,
+  ))
+  .slice(0, 20),
+)
 
-  const convMatches = (desk.inbox.value?.conversations || [])
-    .filter((row) => {
-      if (!q) return true
-      const name = (row.profile.profile_name || '').toLowerCase()
-      const phone = (row.profile.phone_number || '').toLowerCase()
-      return name.includes(q) || phone.includes(q)
-    })
-    .slice(0, q ? 8 : 5)
-    .map((row) => ({
-      id: `chat:${row.profile.name}`,
-      label: row.profile.profile_name || row.profile.phone_number,
-      subtitle: q ? row.profile.phone_number : 'Recent chat',
-      icon: 'lucide-message-square',
-      onSelect: () => {
-        quickJumpOpen.value = false
-        void desk.openProfile(row.profile.name)
-        void router.push('/conversations')
-      },
-    }))
-
-  return [...convMatches, ...navMatches]
-})
-
-// Global keyboard shortcuts (automatically surfaced in KeyboardShortcutsDialog)
-useKeyboardShortcut({
-  combo: 'Mod+Shift+Comma',
-  description: 'Open Profile',
-  group: 'Navigation',
-  handler: () => void router.push('/profile'),
-})
+async function selectSearch(value: unknown) {
+  if (typeof value !== 'string') return
+  if (value.startsWith('page:')) {
+    await router.push(value.slice('page:'.length))
+    return
+  }
+  const row = searchChats.value.find(({ profile }) => `profile:${profile.name}` === value)
+  if (!row?.profile.whatsapp_account) return
+  const account = row.profile.whatsapp_account
+  await router.push({ path: '/conversations', query: { channel: 'whatsapp', id: account } })
+  if (desk.account.value !== account) await desk.setAccount(account)
+  if (desk.account.value === account) await desk.openProfile(row.profile.name)
+}
 
 useKeyboardShortcut({
   combo: 'Mod+K',
-  description: 'Quick jump to chat or page',
+  description: 'Search Nudg',
   group: 'General',
-  handler: () => {
-    quickJumpQuery.value = ''
-    quickJumpOpen.value = !quickJumpOpen.value
-  },
-})
-
-useKeyboardShortcut({
-  combo: 'Shift+Slash',
-  description: 'Show keyboard shortcuts',
-  group: 'General',
-  handler: () => {
-    shortcutsOpen.value = !shortcutsOpen.value
-  },
+  enabled: isDesktop,
+  handler: () => { searchOpen.value = !searchOpen.value },
 })
 
 useKeyboardShortcut({
   combo: 'Mod+B',
   description: 'Toggle navigation sidebar',
   group: 'Navigation',
-  handler: () => {
-    sidebarCollapsed.value = !sidebarCollapsed.value
-  },
-})
-
-useKeyboardShortcut({
-  combo: 'Alt+Digit1',
-  description: 'Go to Overview',
-  group: 'Navigation',
-  handler: () => {
-    void router.push('/')
-  },
-})
-
-useKeyboardShortcut({
-  combo: 'Alt+Digit2',
-  description: 'Go to Conversations',
-  group: 'Navigation',
-  handler: () => {
-    void router.push('/conversations')
-  },
+  enabled: isDesktop,
+  handler: () => { sidebarCollapsed.value = !sidebarCollapsed.value },
 })
 
 function syncKeyboard() {
@@ -255,18 +203,6 @@ watch(
   },
 )
 
-async function onEmbeddedConnected() {
-  await loadAccounts()
-  await desk.load()
-}
-
-async function onManualConnected() {
-  showCredentialsModal.value = false
-  showAccountModal.value = false
-  await loadAccounts()
-  await desk.load()
-}
-
 function onChannelsUpdated() {
   void loadAccounts()
   void refreshWorkspaceChannels()
@@ -294,55 +230,59 @@ onUnmounted(() => {
     <!-- Desktop Shell: Fixed SidebarRail (Domain Icons + Search + Profile) + Collapsible Domain Sidebar -->
     <DesktopShell v-if="isDesktop" :scroll="false">
       <template #sidebar>
-        <Sidebar
-          v-model:collapsed="sidebarCollapsed"
-          id="nudg-domain-sidebar"
-          aria-label="Nudg"
-          width="14rem"
-          collapsed-width="0px"
-          :inert="sidebarCollapsed"
-          class="border-r border-outline-gray-2"
-        >
-          <RouterLink to="/" class="flex items-center gap-2 px-4 pb-2 pt-4">
-            <img :src="logoUrl" alt="" class="size-6 rounded" />
-            <span class="font-semibold text-ink-gray-9">Nudg</span>
-          </RouterLink>
-          <SidebarHeader :title="companyName" subtitle="Workspace" />
-          <div class="px-3 pb-3">
-            <Button variant="outline" label="Search" icon-left="lucide-search" class="w-full !justify-start" @click="quickJumpQuery = ''; quickJumpOpen = true" />
-          </div>
-          <div class="min-h-0 flex-1 space-y-3 overflow-y-auto px-3">
-            <SidebarSection v-for="group in groups" :key="group.label" :label="group.label">
-              <SidebarItem v-for="link in group.links" :key="link.to" :label="link.label" :icon="link.icon" :route="link.to" :active="isActive(link.to)">
-                <template v-if="link.to === '/conversations' && unreadConversationsCount > 0" #suffix>
-                  <Badge variant="subtle" size="sm" :label="unreadConversationsCount" />
-                </template>
-              </SidebarItem>
-            </SidebarSection>
-          </div>
-          <div class="flex items-center gap-2 border-t border-outline-gray-2 p-2">
-            <UserProfileMenu
-              side="right" workspace :connect-whatsapp="isManager"
-              @profile="router.push('/profile')" @shortcuts="shortcutsOpen = true" @connect="showAccountModal = true"
+        <div class="flex h-full border-r border-outline-gray-2">
+          <SidebarRail class="border-r border-outline-gray-2">
+            <SidebarRailItem label="Nudg home" route="/" variant="ghost">
+              <img :src="logoUrl" alt="" class="size-8 rounded-4" />
+            </SidebarRailItem>
+            <SidebarRailItem label="Search" icon="lucide-search" variant="ghost" @click="searchOpen = true" />
+            <SidebarRailItem
+              :label="sidebarCollapsed ? 'Expand sidebar' : 'Collapse sidebar'"
+              :icon="sidebarCollapsed ? 'lucide-panel-left-open' : 'lucide-panel-left-close'"
+              :aria-expanded="!sidebarCollapsed"
+              aria-controls="nudg-domain-sidebar"
+              variant="ghost"
+              @click="sidebarCollapsed = !sidebarCollapsed"
             />
-            <RouterLink to="/profile" class="text-sm text-ink-gray-8">Profile</RouterLink>
-          </div>
-        </Sidebar>
+            <div class="-mx-[11px] flex min-h-0 flex-1 flex-col items-center gap-1 self-stretch overflow-x-hidden overflow-y-auto py-2">
+              <template v-if="sidebarCollapsed">
+                <SidebarRailItem
+                  v-for="link in visibleNav"
+                  :key="link.to"
+                  :label="link.label"
+                  :icon="link.icon"
+                  :route="link.to"
+                  :active="isActive(link.to)"
+                  :badge="link.to === '/conversations' ? unreadConversationsCount : undefined"
+                  variant="ghost"
+                />
+              </template>
+            </div>
+            <UserProfileMenu side="right" @shortcuts="shortcutsOpen = true" show-shortcuts />
+          </SidebarRail>
+          <Sidebar
+            v-model:collapsed="sidebarCollapsed"
+            id="nudg-domain-sidebar"
+            aria-label="Nudg"
+            width="14rem"
+            collapsed-width="0px"
+            :inert="sidebarCollapsed"
+          >
+            <SidebarHeader :title="companyName" :show-logo="false" />
+            <div class="min-h-0 flex-1 space-y-3 overflow-y-auto px-2 py-2">
+              <SidebarSection v-for="group in groups" :key="group.label" :label="group.label">
+                <SidebarItem v-for="link in group.links" :key="link.to" :label="link.label" :icon="link.icon" :route="link.to" :active="isActive(link.to)">
+                  <template v-if="link.to === '/conversations' && unreadConversationsCount > 0" #suffix>
+                    <Badge variant="subtle" size="sm" :label="unreadConversationsCount" />
+                  </template>
+                </SidebarItem>
+              </SidebarSection>
+            </div>
+          </Sidebar>
+        </div>
       </template>
 
-      <WorkspaceHeader :title="title" :parent="breadcrumb" :scope-label="headerScopeLabel">
-        <template #leading>
-          <Button
-            variant="ghost"
-            size="sm"
-            :icon="sidebarCollapsed ? 'lucide-panel-left-open' : 'lucide-panel-left-close'"
-            :aria-label="sidebarCollapsed ? 'Expand sidebar' : 'Collapse sidebar'"
-            :aria-expanded="!sidebarCollapsed"
-            aria-controls="nudg-domain-sidebar"
-            @click="sidebarCollapsed = !sidebarCollapsed"
-          />
-        </template>
-      </WorkspaceHeader>
+      <WorkspaceHeader :title="title" :parent="breadcrumb" :scope-label="headerScopeLabel" />
 
       <div
         v-if="route.meta.desk && desk.mode.value === 'sample'"
@@ -409,16 +349,15 @@ onUnmounted(() => {
           <MobileNavItem
             label="Search"
             icon="lucide-search"
-            :active="quickJumpOpen"
-            @click="quickJumpQuery = ''; quickJumpOpen = true"
+            :active="searchOpen"
+            @click="searchOpen = true"
           />
           <MobileNavItem
             label="More"
             icon="lucide-ellipsis"
-            :active="moreOpen || mobileMore.some((link) => isActive(link.to))"
+            :active="moreOpen || isActive('/profile') || mobileMore.some((link) => isActive(link.to))"
             @click="moreOpen = true"
           />
-          <MobileNavItem label="Profile" icon="lucide-user" route="/profile" :active="isActive('/profile')" />
         </MobileNav>
       </template>
 
@@ -436,60 +375,33 @@ onUnmounted(() => {
               </ItemListRow>
             </div>
           </section>
+          <ItemListRow :as="RouterLink" to="/profile" size="lg" class="min-h-12" @click="moreOpen = false">
+            <template #prefix><span class="lucide-settings size-4" aria-hidden="true" /></template>
+            My settings
+          </ItemListRow>
         </div>
       </BottomSheet>
     </MobileShell>
 
-    <!-- Quick Jump / Search Dialog (Mod+K) -->
-    <Dialog v-model="quickJumpOpen" title="Quick Jump" size="lg">
-      <div class="space-y-3 py-1">
-        <TextInput
-          v-model="quickJumpQuery"
-          placeholder="Search conversations by name/phone or jump to a page..."
-          autofocus
-        >
-          <template #prefix>
-            <span class="lucide-search size-3.5 text-ink-gray-4" />
-          </template>
-        </TextInput>
-        <div class="max-h-72 divide-y divide-outline-gray-1 overflow-y-auto rounded-lg border border-outline-gray-2">
-          <button
-            v-for="item in quickJumpResults"
-            :key="item.id"
-            type="button"
-            class="flex w-full items-center justify-between gap-3 px-3.5 py-2.5 text-left hover:bg-surface-gray-1"
-            @click="item.onSelect()"
-          >
-            <span class="flex min-w-0 items-center gap-2.5">
-              <span :class="[item.icon, 'size-4 shrink-0 text-ink-gray-5']" aria-hidden="true" />
-              <span class="truncate text-sm font-medium text-ink-gray-9">{{ item.label }}</span>
-            </span>
-            <span class="shrink-0 text-xs text-ink-gray-5">{{ item.subtitle }}</span>
-          </button>
-          <p v-if="!quickJumpResults.length" class="p-4 text-center text-xs text-ink-gray-5">
-            No matching chats or pages.
-          </p>
-        </div>
-      </div>
-    </Dialog>
+    <CommandPalette v-model:open="searchOpen" title="Search Nudg" @select="selectSearch">
+      <CommandPaletteInput placeholder="Search pages or conversations" />
+      <CommandPaletteList>
+        <CommandPaletteGroup v-for="group in groups" :key="group.label" :label="group.label">
+          <CommandPaletteItem v-for="link in group.links" :key="link.to" :value="`page:${link.to}`">
+            <template #prefix><span :class="link.icon" class="mr-2 size-4" aria-hidden="true" /></template>
+            {{ link.label }}
+          </CommandPaletteItem>
+        </CommandPaletteGroup>
+        <CommandPaletteGroup v-if="searchChats.length" label="Recent conversations">
+          <CommandPaletteItem v-for="{ profile } in searchChats" :key="profile.name" :value="`profile:${profile.name}`" :keywords="[profile.phone_number]">
+            <template #prefix><span class="lucide-message-square mr-2 size-4" aria-hidden="true" /></template>
+            {{ profile.profile_name || profile.phone_number }}
+          </CommandPaletteItem>
+        </CommandPaletteGroup>
+      </CommandPaletteList>
+      <CommandPaletteEmpty>No matching pages or conversations</CommandPaletteEmpty>
+    </CommandPalette>
 
-    <!-- Keyboard Shortcuts Dialog (?) -->
-    <KeyboardShortcutsDialog v-model:open="shortcutsOpen" />
-
-    <!-- Global Account Onboarding Dialog -->
-    <Dialog v-model="showAccountModal" title="Connect WhatsApp">
-      <div class="py-1">
-        <p class="text-sm text-ink-gray-7">Choose how to connect this number.</p>
-        <div class="mt-4">
-          <EmbeddedSignup @connected="onEmbeddedConnected" @manual="showCredentialsModal = true" />
-        </div>
-      </div>
-      <template #actions>
-        <div class="flex w-full justify-end">
-          <Button variant="subtle" label="Close" @click="showAccountModal = false" />
-        </div>
-      </template>
-    </Dialog>
-    <ManualConnectDialog v-model="showCredentialsModal" @connected="onManualConnected" />
+    <KeyboardShortcutsDialog v-if="isDesktop" v-model:open="shortcutsOpen" />
   </div>
 </template>

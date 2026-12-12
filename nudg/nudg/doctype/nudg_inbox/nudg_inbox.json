@@ -19,8 +19,6 @@
   "pre_chat_enabled",
   "auto_embed_on_site",
   "column_break_bot",
-  "enable_ai_bot",
-  "ai_chatbot",
   "whatsapp_fallback_account",
   "external_site",
   "section_break_members",
@@ -85,7 +83,7 @@
   {
    "fieldname": "section_break_widget",
    "fieldtype": "Section Break",
-   "label": "Behavior & Bot"
+   "label": "Chat Settings"
   },
   {
    "fieldname": "allowed_domains",
@@ -107,19 +105,6 @@
   {
    "fieldname": "column_break_bot",
    "fieldtype": "Column Break"
-  },
-  {
-   "default": "0",
-   "fieldname": "enable_ai_bot",
-   "fieldtype": "Check",
-   "label": "Enable AI Bot First-Responder"
-  },
-  {
-   "depends_on": "eval:doc.enable_ai_bot",
-   "fieldname": "ai_chatbot",
-   "fieldtype": "Link",
-   "label": "AI Chatbot",
-   "options": "WA Chatbot"
   },
   {
    "fieldname": "whatsapp_fallback_account",
@@ -147,7 +132,7 @@
  ],
  "index_web_pages_for_search": 0,
  "links": [],
- "modified": "2026-12-07 07:05:00.000000",
+ "modified": "2026-12-11 00:00:00.000000",
  "modified_by": "Administrator",
  "module": "Nudg",
  "name": "Nudg Inbox",

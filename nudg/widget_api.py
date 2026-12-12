@@ -9,6 +9,7 @@ import hmac
 import json
 import secrets
 from typing import Any
+from urllib.parse import urlsplit
 
 import frappe
 from frappe import _
@@ -29,6 +30,15 @@ def _request_origin() -> str | None:
 		return None
 	headers = getattr(req, "headers", None) or {}
 	return headers.get("Origin") or headers.get("Referer")
+
+
+def _is_widget_service_origin(origin: str) -> bool:
+	try:
+		host = urlsplit(origin)
+	except ValueError:
+		return False
+	request = frappe.local.request
+	return host.scheme == request.scheme and host.netloc.lower() == request.host.lower()
 
 
 def _get_active_widget_inbox(website_token: str):
@@ -54,7 +64,7 @@ def _get_active_widget_inbox(website_token: str):
 	if getattr(inbox, "status", None) != "Active":
 		frappe.throw(_("Invalid or inactive widget token."), frappe.PermissionError)
 	origin = _request_origin()
-	if origin and not inbox.allows_origin(origin):
+	if origin and not _is_widget_service_origin(origin) and not inbox.allows_origin(origin):
 		frappe.throw(_("Origin is not allowed for this widget."), frappe.PermissionError)
 	return inbox
 
@@ -384,16 +394,6 @@ def send_message(
 	_publish_inbox_update(inbox, conv, msg_dict)
 	_publish_widget_message(conv, msg_dict)
 
-	if inbox.enable_ai_bot and inbox.ai_chatbot:
-		frappe.enqueue(
-			"nudg.widget_api.run_bot_reply",
-			queue="short",
-			enqueue_after_commit=True,
-			inbox_name=inbox.name,
-			conversation_name=conv.name,
-			message_text=text,
-		)
-
 	return {"message": msg_dict, "pubsub_token": conv.pubsub_token, "status": conv.status}
 
 
@@ -430,47 +430,7 @@ def get_site_auto_embed_token() -> dict[str, str | None]:
 
 
 def run_bot_reply(inbox_name: str, conversation_name: str, message_text: str) -> None:
-	if not frappe.db.exists("Nudg Inbox", inbox_name) or not frappe.db.exists("Nudg Conversation", conversation_name):
-		return
-	inbox = frappe.get_doc("Nudg Inbox", inbox_name)
-	conv = frappe.get_doc("Nudg Conversation", conversation_name)
-	if not inbox.enable_ai_bot or not inbox.ai_chatbot:
-		return
-	try:
-		from nudg.chatbot.ai_responder import AIResponder
-
-		settings = frappe.get_doc("WA Chatbot", inbox.ai_chatbot)
-		if not settings.enabled:
-			return
-		reply = AIResponder(settings).generate_response(message_text)
-		if not reply:
-			return
-		msg_doc = frappe.get_doc({
-			"doctype": "Nudg Message",
-			"conversation": conv.name,
-			"inbox": inbox.name,
-			"direction": "Outgoing",
-			"content_type": "text",
-			"sender_type": "Bot",
-			"sender_name": inbox.welcome_title or inbox.inbox_name,
-			"delivery_status": "Sent",
-			"is_private": 0,
-			"body": reply,
-		})
-		msg_doc.insert(ignore_permissions=True)
-		conv.db_set({
-			"last_message_at": now_datetime(),
-			"last_message_details": json.dumps({
-				"body": reply[:120],
-				"direction": "Outgoing",
-				"sender": inbox.welcome_title or inbox.inbox_name,
-			}),
-		})
-		msg_dict = _sanitize_message(msg_doc.as_dict())
-		_publish_widget_message(conv, msg_dict)
-		_publish_inbox_update(inbox, conv, msg_dict)
-	except Exception:
-		frappe.log_error(title="Nudg widget bot reply failed")
+	"""Acknowledge queued jobs from older widget versions."""
 
 
 # -----------------------------------------------------------------------------
@@ -500,8 +460,6 @@ def list_widget_inboxes() -> list[dict[str, Any]]:
 			"welcome_tagline",
 			"allowed_domains",
 			"pre_chat_enabled",
-			"enable_ai_bot",
-			"ai_chatbot",
 			"whatsapp_fallback_account",
 			"external_site",
 			"auto_embed_on_site",
@@ -512,6 +470,21 @@ def list_widget_inboxes() -> list[dict[str, Any]]:
 
 
 @frappe.whitelist()
+def list_widget_whatsapp_accounts(inbox: str | None = None) -> list[dict[str, str]]:
+	from nudg.security import default_user_company
+	from nudg.services.widget_handoff import selectable_accounts
+
+	frappe.only_for(("WhatsApp Manager", "System Manager"))
+	if inbox:
+		doc = frappe.get_doc("Nudg Inbox", inbox)
+		doc.check_permission("write")
+		company = doc.get("nudg_company")
+	else:
+		company = default_user_company()
+	return selectable_accounts(company)
+
+
+@frappe.whitelist(methods=["POST"])
 def save_widget_inbox(
 	inbox_name: str,
 	name: str | None = None,
@@ -520,28 +493,28 @@ def save_widget_inbox(
 	welcome_tagline: str | None = None,
 	allowed_domains: str | None = None,
 	pre_chat_enabled: int = 1,
-	enable_ai_bot: int = 0,
-	ai_chatbot: str | None = None,
 	whatsapp_fallback_account: str | None = None,
 	external_site: str | None = None,
 	auto_embed_on_site: int = 0,
 	status: str = "Active",
 ) -> dict[str, Any]:
+	from nudg.security import bind_company_on_create
+
 	_require_login()
 	if name:
 		doc = frappe.get_doc("Nudg Inbox", name)
 		doc.check_permission("write")
 	else:
 		doc = frappe.new_doc("Nudg Inbox")
+		bind_company_on_create(doc)
 	doc.inbox_name = inbox_name
 	doc.widget_color = widget_color
 	doc.welcome_title = welcome_title or inbox_name
 	doc.welcome_tagline = welcome_tagline
 	doc.allowed_domains = allowed_domains
 	doc.pre_chat_enabled = int(bool(pre_chat_enabled))
-	doc.enable_ai_bot = int(bool(enable_ai_bot))
-	doc.ai_chatbot = ai_chatbot or None
-	doc.whatsapp_fallback_account = whatsapp_fallback_account or None
+	if whatsapp_fallback_account is not None:
+		doc.whatsapp_fallback_account = whatsapp_fallback_account or None
 	if external_site is not None:
 		if external_site:
 			site = frappe.get_doc("Nudg External Site", external_site)

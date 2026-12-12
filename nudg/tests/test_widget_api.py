@@ -5,9 +5,13 @@ from __future__ import annotations
 
 import unittest
 from types import SimpleNamespace
+from unittest.mock import patch
+
+import frappe
 
 from nudg.nudg.doctype.nudg_inbox.nudg_inbox import NudgInbox
-from nudg.widget_api import _sanitize_message, _sign_session, _verify_session
+from nudg.services.widget_handoff import destination_number
+from nudg.widget_api import _is_widget_service_origin, _sanitize_message, _sign_session, _verify_session
 
 
 class FakeInbox(SimpleNamespace):
@@ -36,6 +40,27 @@ class TestWidgetSecurity(unittest.TestCase):
 		self.assertTrue(inbox.allows_origin("https://app.example.org"))
 		self.assertFalse(inbox.allows_origin("https://evil.com"))
 		self.assertFalse(inbox.allows_origin(None))
+
+	def test_handoff_requires_active_display_number_in_widget_company(self):
+		row = {"nudg_company": "Company A", "status": "Active", "display_phone_number": "+1 (202) 555-0142"}
+		self.assertEqual(destination_number(row, "Company A"), "12025550142")
+		self.assertEqual(destination_number(row, "Company B"), "")
+		self.assertEqual(destination_number({**row, "nudg_company": None}, None), "")
+		self.assertEqual(destination_number({**row, "disabled": 1}, "Company A"), "")
+		self.assertEqual(destination_number({**row, "display_phone_number": "not a number"}, "Company A"), "")
+
+	def test_frame_policy_uses_configured_domain_without_injecting_directives(self):
+		inbox = NudgInbox.__new__(NudgInbox)
+		inbox.allowed_domains = "https://demo.example.org/path\nexample.com; frame-src *"
+		self.assertEqual(inbox.frame_ancestors(), "frame-ancestors 'self' demo.example.org:* *.demo.example.org:*")
+
+	def test_widget_service_origin_requires_matching_scheme_and_host(self):
+		request = SimpleNamespace(scheme="https", host="example.org:8443")
+		with patch.object(frappe, "local", SimpleNamespace(request=request)):
+			self.assertTrue(_is_widget_service_origin("https://example.org:8443"))
+			self.assertFalse(_is_widget_service_origin("http://example.org:8443"))
+			self.assertFalse(_is_widget_service_origin("https://example.org"))
+			self.assertFalse(_is_widget_service_origin("https://[invalid"))
 
 	def test_identified_sessions_require_verified_claim(self):
 		inbox = FakeInbox(name="INBOX-A", _secret="local-test-secret")

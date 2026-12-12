@@ -9,6 +9,31 @@ from unittest.mock import MagicMock, patch
 import frappe
 
 from nudg.integrations import embedded_signup
+from nudg.nudg.doctype.wa_signup_settings.wa_signup_settings import WASignupSettings
+from nudg.patches.v1_0.restrict_site_and_retired_settings import execute
+
+
+class TestSiteSettings(unittest.TestCase):
+	def test_enabled_signup_requires_well_formed_meta_configuration(self):
+		doc = WASignupSettings.__new__(WASignupSettings)
+		doc.enabled = 1
+		values = {"app_id": "123", "config_id": "456", "graph_api_version": "v26.0"}
+		for field in values:
+			with self.subTest(field=field):
+				doc.__dict__.update(values)
+				setattr(doc, field, "invalid")
+				with self.assertRaises(frappe.ValidationError):
+					doc.validate()
+		doc.__dict__.update(values)
+		doc.validate()
+
+	def test_restriction_migration_revokes_legacy_document_shares(self):
+		with patch.object(frappe.db, "delete") as delete, patch.object(frappe, "clear_cache"):
+			execute()
+
+		for doctype in ("WA Settings", "WA Signup Settings", "WA AI Context"):
+			with self.subTest(doctype=doctype):
+				delete.assert_any_call("DocShare", {"share_doctype": doctype})
 
 
 class TestEmbeddedSignup(unittest.TestCase):
@@ -480,7 +505,10 @@ class TestMetaDiagnostics(unittest.TestCase):
 		mock_db = MagicMock()
 		mock_db.exists.return_value = True
 		mock_db.get_single_value.return_value = "verify-tok"
-		with patch.object(embedded_signup.frappe, "db", mock_db):
+		with (
+			patch.object(embedded_signup.frappe, "db", mock_db),
+			patch.object(embedded_signup, "_read_webhook_secret", return_value="test-secret"),
+		):
 			diag = embedded_signup.diagnose_connection(
 				waba_id="12345",
 				phone_number_id="67890",
@@ -495,6 +523,29 @@ class TestMetaDiagnostics(unittest.TestCase):
 		self.assertIn("other_app_subscribed", steps)
 
 	@patch("nudg.integrations.embedded_signup._graph")
+	def test_diagnose_connection_requires_ids_to_verify_subscription(self, graph):
+		graph.return_value = {"status": "CONNECTED"}
+		mock_db = MagicMock()
+		mock_db.exists.return_value = True
+		mock_db.get_single_value.return_value = "configured"
+		with (
+			patch.object(embedded_signup.frappe, "db", mock_db),
+			patch.object(embedded_signup, "_read_webhook_secret", return_value="test-secret"),
+		):
+			for waba_id, app_id in (("", "123"), ("123", "")):
+				with self.subTest(waba_id=waba_id, app_id=app_id):
+					diag = embedded_signup.diagnose_connection(
+						waba_id=waba_id,
+						phone_number_id="67890",
+						token="EAABtest",
+						app_id=app_id,
+						version="v26.0",
+					)
+					self.assertFalse(diag["ready"])
+					self.assertIsNone(diag["checks"]["app_subscribed"])
+					self.assertEqual(diag["issues"][0]["step"], "webhook_subscription")
+
+	@patch("nudg.integrations.embedded_signup._graph")
 	def test_diagnose_connection_ready_when_subscribed_and_connected(self, graph):
 		graph.side_effect = [
 			{"status": "CONNECTED", "quality_rating": "GREEN"},
@@ -503,7 +554,10 @@ class TestMetaDiagnostics(unittest.TestCase):
 		mock_db = MagicMock()
 		mock_db.exists.return_value = True
 		mock_db.get_single_value.return_value = "verify-tok"
-		with patch.object(embedded_signup.frappe, "db", mock_db):
+		with (
+			patch.object(embedded_signup.frappe, "db", mock_db),
+			patch.object(embedded_signup, "_read_webhook_secret", return_value="test-secret"),
+		):
 			diag = embedded_signup.diagnose_connection(
 				waba_id="12345",
 				phone_number_id="67890",

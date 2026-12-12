@@ -116,16 +116,16 @@ function toggleSection(key: 'chats' | 'contacts') {
             @click="emit('select', row)"
           >
             <div class="shrink-0 self-start">
-              <Avatar :label="row.profile.profile_name || row.profile.phone_number" size="xl">
-                <template #indicator>
+              <Avatar :label="row.profile.profile_name || row.profile.phone_number" size="lg">
+                <template v-if="rowStatus(row) === 'window_open' || row.needs_reply" #indicator>
                   <span
                     v-if="rowStatus(row) === 'window_open'"
-                    class="size-2.5 rounded-full bg-surface-green-6 ring-2 ring-white"
+                    class="size-2.5 rounded-full bg-surface-green-6"
                     title="24h service window open"
                   />
                   <span
-                    v-else-if="row.needs_reply"
-                    class="size-2.5 rounded-full bg-surface-red-6 ring-2 ring-white"
+                    v-else
+                    class="size-2.5 rounded-full bg-surface-red-6"
                     title="Needs reply"
                   />
                 </template>
@@ -135,8 +135,8 @@ function toggleSection(key: 'chats' | 'contacts') {
             <div class="flex min-w-0 flex-1 items-start justify-between gap-2">
               <div class="min-w-0 flex-1">
                 <div v-if="row.channel" class="mb-0.5 flex items-center gap-1 text-[11px] text-ink-gray-5">
-                  <ChannelSourceIcon :channel="row.channel" />
-                  <span class="truncate">{{ row.channel === 'web_widget' ? 'Website chat' : 'WhatsApp' }}<template v-if="row.inbox_label"> · {{ row.inbox_label }}</template></span>
+                  <ChannelSourceIcon :channel="row.channel" class="shrink-0" />
+                  <span class="min-w-0 truncate">{{ row.channel === 'web_widget' ? 'Website chat' : 'WhatsApp' }}<template v-if="row.inbox_label"> · {{ row.inbox_label }}</template></span>
                 </div>
                 <span
                   class="flex items-center gap-1.5 truncate text-sm leading-snug"
@@ -175,7 +175,7 @@ function toggleSection(key: 'chats' | 'contacts') {
 
               <div class="flex shrink-0 flex-col items-end gap-1">
                 <span
-                  class="text-[11px] font-mono"
+                  class="whitespace-nowrap text-[11px] tabular-nums"
                   :class="unreadCount(row) ? 'font-semibold text-ink-green-7' : 'text-ink-gray-5'"
                 >
                   {{ row.preview?.creation ? formatTime(row.preview.creation) : '' }}

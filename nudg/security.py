@@ -562,8 +562,8 @@ def get_tenant_keyword_query(user: str | None = None) -> str:
 	return _account_query_for("WA Keyword Reply", "whatsapp_account", user)
 
 
-def get_tenant_ai_context_query(user: str | None = None) -> str:
-	return _account_query_for("WA AI Context", "whatsapp_account", user)
+def prevent_restricted_document_sharing(doc: Any, method: str, share: Any) -> None:
+	frappe.throw(frappe._("Access to this document is managed through roles."), frappe.PermissionError)
 
 
 def get_tenant_session_query(user: str | None = None) -> str:
