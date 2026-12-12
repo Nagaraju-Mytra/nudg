@@ -498,6 +498,7 @@ class TestInboundWebhookMocked(unittest.TestCase):
 		if signature is None and use_valid_sig:
 			signature = MockWhatsAppCloudApi.compute_hub_signature(raw_bytes, self.app_secret)
 		self.mock_request.get_data.return_value = raw_bytes
+		self.mock_request.get_data.side_effect = lambda *, as_text=False: raw_bytes.decode() if as_text else raw_bytes
 		return raw_bytes, signature
 
 
@@ -506,9 +507,9 @@ class TestInboundWebhookMocked(unittest.TestCase):
 		_, signature = self._setup_webhook_request(payload)
 		self.mock_db.get_single_value.return_value = self.app_secret
 		with patch("frappe.get_request_header", return_value=signature), \
-			patch("whatsapp.whatsapp.webhook.handler", return_value="ok") as official:
+			patch("whatsapp.whatsapp.webhook._handle_messages") as official:
 			self.assertEqual(webhook.handler(), "ok")
-		official.assert_called_once_with()
+		official.assert_called_once_with(payload["entry"][0]["changes"][0]["value"])
 
 
 	def test_webhook_hmac_signature_mismatch_fails(self):

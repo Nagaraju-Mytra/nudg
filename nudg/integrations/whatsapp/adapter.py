@@ -33,6 +33,15 @@ _NOT_INSTALLED = "The official WhatsApp app is not installed on this site."
 _READY = "WhatsApp is ready."
 
 
+class WAMessageMediaQuoteMixin:
+	def _build_payload(self) -> dict:
+		"""Preserve the quote when the upstream media builder returns early."""
+		payload = super()._build_payload()
+		if self.context_message_id and payload.get("type") in {"audio", "document", "image", "sticker", "video"}:
+			payload.setdefault("context", {"message_id": self.context_message_id})
+		return payload
+
+
 def is_installed() -> bool:
 	"""True when this site's installed-app list contains ``whatsapp``."""
 	return "whatsapp" in frappe.get_installed_apps()
@@ -268,6 +277,52 @@ def handle_webhook():
 	return handler()
 
 
+def verify_webhook_signature(secret: str) -> None:
+	from whatsapp.whatsapp.webhook import _verify_signature
+
+	_verify_signature(secret)
+
+
+def lock_message_profile(profile: str) -> None:
+	from whatsapp.whatsapp.doctype.wa_profile.wa_profile import lock_profile
+
+	lock_profile(profile)
+
+
+def send_remote_quote(
+	profile: str,
+	account: str,
+	message: str,
+	context_message_id: str,
+	attach: str | None,
+	reference_doctype: str | None,
+	reference_docname: str | None,
+) -> str:
+	"""Send using the upstream document when the quoted WA Message lives on another site."""
+	from whatsapp.whatsapp.api.messages import _resolve_attachment, _resolve_conversation, _submit
+
+	file_name = _resolve_attachment(attach) if attach else None
+	profile = _resolve_conversation(profile, reference_doctype, reference_docname, account)
+	doc = frappe.get_doc(
+		doctype="WA Message",
+		to=profile,
+		message=message,
+		context_message_id=context_message_id,
+		reference_doctype=reference_doctype,
+		reference_docname=reference_docname,
+		attach=file_name,
+		media_url=attach,
+	).insert(ignore_permissions=True)
+	_submit(doc, f"Failed to send message to {profile}")
+	return doc.name
+
+
+def validate_message_reference(doctype: str, name: str) -> None:
+	from whatsapp.whatsapp.api.messages import _validate_reference
+
+	_validate_reference(doctype, name)
+
+
 def normalize_phone_number(phone: str) -> str:
 	from whatsapp.whatsapp.doctype.wa_profile.wa_profile import normalize_phone
 
@@ -322,6 +377,44 @@ def apply_local_webhook(field: str | None, value: dict, waba_id: str) -> None:
 		from whatsapp.whatsapp.webhook import handle_flow_event
 
 		handle_flow_event(waba_id, value)
+
+
+def create_incoming_message(message: dict, account: str, contact_name: str) -> None:
+	from whatsapp.whatsapp.webhook import _create_incoming_message
+
+	_create_incoming_message(message, account, {"name": contact_name} if contact_name else None)
+
+
+def apply_local_delivery_status(account: str, status: dict, *, expected_name: str | None = None) -> bool:
+	"""Reuse the upstream updater once the account's message is available."""
+	from whatsapp.whatsapp.webhook import _update_message_status
+
+	from nudg.integrations.repository.message_repo import DELIVERY_STATUSES, advances_delivery_status
+
+	message_id = status.get("id")
+	state = status.get("status")
+	new_status = DELIVERY_STATUSES.get(state) if isinstance(state, str) else None
+	if not isinstance(message_id, str) or not message_id or not new_status:
+		return True
+	message = frappe.db.get_value(
+		"WA Message", {"message_id": message_id}, ["name", "whatsapp_account", "to", "status"],
+		as_dict=True, for_update=True,
+	)
+	if not message or (expected_name and message.name != expected_name):
+		return False
+	message_account = message.whatsapp_account or frappe.db.get_value("WA Profile", message.to, "whatsapp_account")
+	if message_account != account:
+		return False
+	if advances_delivery_status(message.status, new_status):
+		conversation = status.get("conversation")
+		errors = status.get("errors")
+		receipt = {
+			"id": message_id, "status": state,
+			"conversation": conversation if isinstance(conversation, dict) else {},
+			"errors": errors if isinstance(errors, list) else [],
+		}
+		_update_message_status(receipt, account)
+	return True
 
 
 def _deliver(account: str, payload: dict) -> str:

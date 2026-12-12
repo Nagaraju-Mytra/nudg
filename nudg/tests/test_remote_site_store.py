@@ -44,6 +44,7 @@ class TestRemoteSiteStore(unittest.TestCase):
 		frappe.db.exists.return_value = True
 		frappe.db.has_column.return_value = True
 		frappe.db.get_value.return_value = None
+		frappe.db.get_values.return_value = []
 
 	def tearDown(self):
 		for name, value in self._saved.items():
@@ -53,7 +54,6 @@ class TestRemoteSiteStore(unittest.TestCase):
 	def test_local_account_is_not_remote(self):
 		frappe.db.get_value.return_value = "Pending"
 		self.assertFalse(site_store.stores_remotely("WA-LOCAL"))
-		self.assertFalse(site_store.payload_is_remote({"entry": []}))
 
 	def test_incoming_is_written_to_the_connected_site(self):
 		client = _Client()
@@ -80,6 +80,7 @@ class TestRemoteSiteStore(unittest.TestCase):
 
 		doctypes = [doctype for doctype, _doc in client.inserted]
 		self.assertEqual(doctypes, ["WA Account", "WA Profile", "WA Message"])
+		self.assertEqual(client.inserted[0][1]["app"], "whatsapp")
 		message = next(doc for doctype, doc in client.inserted if doctype == "WA Message")
 		self.assertEqual(message["direction"], "Incoming")
 		self.assertEqual(message["message_id"], "wamid.IN1")
@@ -94,7 +95,8 @@ class TestRemoteSiteStore(unittest.TestCase):
 		client = _Client()
 		client.resources = [{"doctype": "WA Message", "name": "MSG-1", "message_id": "wamid.IN1", "status": "Sent"}]
 		store = site_store.RemoteStore("WA-REMOTE", object(), client)
-		store._incoming({"id": "wamid.IN1", "from": "1555", "type": "text", "text": {"body": "Again"}}, "Ada")
+		with patch.object(store, "remote_account", return_value="REMOTE-ACC"):
+			store._incoming({"id": "wamid.IN1", "from": "1555", "type": "text", "text": {"body": "Again"}}, "Ada")
 		self.assertEqual(client.inserted, [])
 
 	def test_outgoing_is_sent_here_and_stored_there(self):
@@ -118,8 +120,7 @@ class TestRemoteSiteStore(unittest.TestCase):
 
 	def test_webhook_uses_the_remote_store(self):
 		payload = {"entry": [{"changes": [{"field": "messages", "value": {"metadata": {"phone_number_id": "100200"}}}]}]}
-		with patch.object(site_store, "payload_is_remote", return_value=True), \
-			patch.object(webhook, "_verify_meta_signature") as verify, \
+		with patch.object(webhook, "_verify_meta_signature") as verify, \
 			patch.object(site_store, "ingest") as ingest, \
 			patch("whatsapp.whatsapp.webhook.handler") as official:
 			frappe.local.request = MagicMock()

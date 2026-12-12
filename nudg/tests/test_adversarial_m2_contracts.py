@@ -246,7 +246,9 @@ class TestAdversarialM2Contracts(unittest.TestCase):
 		self.mock_db.exists.return_value = False
 
 		try:
-			resp = webhook._handle_verification()
+			self.mock_request.method = "GET"
+			with patch("frappe.get_single", return_value={"webhook_verify_token": "different-token"}):
+				resp = webhook.handler()
 			self.assertIsInstance(resp, Response)
 			self.assertEqual(resp.status_code, 403)
 		finally:

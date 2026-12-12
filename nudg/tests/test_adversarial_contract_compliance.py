@@ -66,6 +66,9 @@ class TestAdversarialContractCompliance(unittest.TestCase):
 		self.mock_request.method = "POST"
 		self.mock_request.args = {}
 		self.mock_request.get_data.return_value = b""
+		self.mock_request.get_data.side_effect = lambda *, as_text=False: (
+			self.mock_request.get_data.return_value.decode() if as_text else self.mock_request.get_data.return_value
+		)
 		frappe.local.request = self.mock_request
 
 		self.standard_channel_cfg = {
@@ -480,7 +483,7 @@ class TestAdversarialContractCompliance(unittest.TestCase):
 		}}]}]}
 		frappe.local.request.get_data.return_value = json.dumps(payload).encode("utf-8")
 		with patch.object(webhook, "_verify_meta_signature"), \
-			patch("whatsapp.whatsapp.webhook.handler", return_value="ok"):
+			patch("whatsapp.whatsapp.webhook._handle_messages"):
 			self.assertEqual(webhook.handler(), "ok")
 		self.assertEqual(frappe.flags.nudg_webhook_payload, payload)
 
@@ -745,26 +748,29 @@ class TestAdversarialContractCompliance(unittest.TestCase):
 		secret = "super_webhook_secret_key"
 		body = b'{"entry": []}'
 		correct_hash = hmac.new(secret.encode("utf-8"), body, hashlib.sha256).hexdigest()
+		self.mock_request.get_data.return_value = body
+		frappe.local.db.get_single_value.return_value = secret
 
 		with patch("frappe.get_request_header", return_value=f"sha256={correct_hash}"):
 			# Valid hash does not throw
-			webhook._verify_signature(body, secret)
+			webhook._verify_meta_signature()
 
 		# Tampered hash
 		tampered_hash = correct_hash[:-1] + ("0" if correct_hash[-1] != "0" else "1")
 		with patch("frappe.get_request_header", return_value=f"sha256={tampered_hash}"):
 			with self.assertRaises(frappe.AuthenticationError):
-				webhook._verify_signature(body, secret)
+				webhook._verify_meta_signature()
 
 	def test_webhook_missing_signature_header_throws_auth_error(self):
 		"""Missing or improperly prefixed X-Hub-Signature-256 throws AuthenticationError."""
+		frappe.local.db.get_single_value.return_value = "secret"
 		with patch("frappe.get_request_header", return_value=""):
 			with self.assertRaises(frappe.AuthenticationError):
-				webhook._verify_signature(b"data", "secret")
+				webhook._verify_meta_signature()
 
 		with patch("frappe.get_request_header", return_value="malformed_prefix_12345"):
 			with self.assertRaises(frappe.AuthenticationError):
-				webhook._verify_signature(b"data", "secret")
+				webhook._verify_meta_signature()
 
 
 if __name__ == "__main__":

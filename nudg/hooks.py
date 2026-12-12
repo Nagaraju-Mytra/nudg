@@ -25,6 +25,10 @@ doctype_js = {
 # Frappe v16+ target with official frappe/whatsapp integration
 required_apps = ["whatsapp"]
 
+extend_doctype_class = {
+	"WA Message": ["nudg.integrations.whatsapp.adapter.WAMessageMediaQuoteMixin"],
+}
+
 add_to_apps_screen = [
 	{
 		"name": "nudg",
@@ -106,6 +110,7 @@ has_permission = {
 export_python_type_annotations = True
 
 override_whitelisted_methods = {
+	"whatsapp.whatsapp.webhook.handler": "nudg.integrations.webhook.handler",
 	"whatsapp.whatsapp.api.messages.send_message": "nudg.integrations.whatsapp.scoped_api.send_message",
 	"whatsapp.whatsapp.api.messages.send_template": "nudg.integrations.whatsapp.scoped_api.send_template_message",
 	"whatsapp.whatsapp.api.messages.send_flow": "nudg.integrations.whatsapp.scoped_api.send_flow",
@@ -133,7 +138,10 @@ doc_events = {
 			"nudg.security.mark_first_account_default",
 		],
 		"on_update": "nudg.security.on_wa_account_change",
-		"on_trash": "nudg.security.on_wa_account_change",
+		"on_trash": [
+			"nudg.integrations.site_sync.clear_delivery_updates",
+			"nudg.security.on_wa_account_change",
+		],
 	},
 	"WA Template": {
 		"on_update": "nudg.security.on_template_change",
@@ -186,6 +194,7 @@ scheduler_events = {
 		"* * * * *": [
 			"nudg.services.campaigns.check_and_run_scheduled_campaigns",
 			"nudg.services.bulk.process_scheduled_bulk_messages",
+			"nudg.integrations.site_sync.retry_delivery_updates",
 		],
 		"*/5 * * * *": [
 			"nudg.services.delivery.enqueue_fail_stuck_outgoing",

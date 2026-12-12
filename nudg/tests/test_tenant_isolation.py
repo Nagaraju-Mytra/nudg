@@ -21,10 +21,15 @@ from nudg.nudg.doctype.wa_catalog_item.wa_catalog_item import WACatalogItem
 class TestTenantIsolation(unittest.TestCase):
 	def setUp(self):
 		super().setUp()
-		frappe.local.flags = frappe._dict(mute_messages=True, in_test=True)
-		frappe.local.session = frappe._dict(user="agent_a@example.com")
 		self.mock_db = MagicMock()
-		frappe.local.db = self.mock_db
+		context = patch.multiple(
+			frappe.local,
+			flags=frappe._dict(mute_messages=True, in_test=True),
+			session=frappe._dict(user="agent_a@example.com"),
+			db=self.mock_db,
+		)
+		context.start()
+		self.addCleanup(context.stop)
 
 	def test_administrator_bypasses_tenant_isolation(self):
 		"""Administrator always has access regardless of account permissions."""

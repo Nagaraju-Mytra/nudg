@@ -62,22 +62,24 @@ class IntegrationTestCatalogSync(IntegrationTestCase):
 		super().setUp()
 		frappe.set_user("Administrator")
 		# The adapter commits like template sync does; keep test data inside the rollback.
-		commit = patch.object(frappe.db, "commit")
+		commit = patch.object(frappe.local.db, "commit")
 		commit.start()
 		self.addCleanup(commit.stop)
 		frappe.db.savepoint("catalog_test")
 		self.addCleanup(frappe.db.rollback, save_point="catalog_test")
 		if not frappe.db.exists("Currency", "INR"):
 			frappe.get_doc({"doctype": "Currency", "currency_name": "INR", "enabled": 1}).insert()
-		self.account = frappe.get_doc(
-			doctype="WA Account",
-			account_name=f"_Test Catalog {self._testMethodName}",
-			status="Active",
-			app="nudg",
-			business_id=WABA,
-			phone_id=PHONE,
-			access_token="test_token",
-		).insert(ignore_permissions=True)
+		# Profile refresh belongs to the upstream account lifecycle and is unrelated to catalog sync.
+		with patch.object(frappe, "enqueue_doc"):
+			self.account = frappe.get_doc(
+				doctype="WA Account",
+				account_name=f"_Test Catalog {self._testMethodName}",
+				status="Active",
+				app="nudg",
+				business_id=WABA,
+				phone_id=PHONE,
+				access_token="test_token",
+			).insert(ignore_permissions=True)
 
 	def _use(self, routes: dict) -> FakeGraph:
 		graph = FakeGraph(routes)
@@ -219,7 +221,12 @@ class IntegrationTestCatalogSync(IntegrationTestCase):
 	def test_delete_item_removes_it_on_meta_first(self):
 		catalog = self._catalog(meta_catalog_id=META_CATALOG, is_connected=1)
 		item = self._item(catalog.name, meta_product_id="p1", sync_status="Synced")
-		graph = self._use({("DELETE", "p1"): {"success": True}})
+
+		def delete_product(_request_options):
+			self.assertTrue(frappe.db.exists("WA Catalog Item", item.name))
+			return {"success": True}
+
+		graph = self._use({("DELETE", "p1"): delete_product})
 
 		catalog_service.delete_catalog_item(item.name)
 

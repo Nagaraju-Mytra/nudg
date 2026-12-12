@@ -14,6 +14,7 @@
   "api_secret",
   "inbound_secret",
   "last_error",
+  "whatsapp_storage",
   "section_break_channels",
   "channels"
  ],
@@ -75,6 +76,14 @@
    "read_only": 1
   },
   {
+   "fieldname": "whatsapp_storage",
+   "fieldtype": "Select",
+   "label": "WhatsApp Storage Capability",
+   "options": "\nSupported\nUnsupported",
+   "hidden": 1,
+   "read_only": 1
+  },
+  {
    "fieldname": "section_break_channels",
    "fieldtype": "Section Break",
    "label": "Linked Channels (WhatsApp & Web Widgets)"
@@ -88,7 +97,7 @@
  ],
  "index_web_pages_for_search": 0,
  "links": [],
- "modified": "2026-12-07 12:40:00.000000",
+ "modified": "2026-12-12 11:15:00.000000",
  "modified_by": "Administrator",
  "module": "Nudg",
  "name": "Nudg External Site",

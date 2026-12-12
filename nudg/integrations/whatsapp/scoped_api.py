@@ -81,33 +81,61 @@ def send_message(
 	"""Send through the profile's account after applying the official access guards."""
 	from whatsapp.whatsapp.api import messages
 
-	from nudg.integrations import site_store
+	from nudg.integrations import site_store, site_sync
+	from nudg.integrations.whatsapp.adapter import send_remote_quote
 
 	messages.run_access_guards()
 	messages._validate_send_scope(reference_doctype, reference_docname)
 	if not (message or "").strip() and not attach:
 		frappe.throw(_("Cannot send an empty message."))
+	context_message_id = None
 	if reply_to:
-		reply_profile = messages._get_permitted_message(reply_to).to
-		if frappe.db.exists("WA Profile", to) and reply_profile != to:
-			frappe.throw(_("The quoted message belongs to another conversation."), frappe.PermissionError)
-		to = reply_profile
+		from nudg.api import _assert_profile_allowed
+
+		is_profile = frappe.db.exists("WA Profile", to)
+		if is_profile:
+			profile_account = _assert_profile_allowed(to)
+			if account and account != profile_account:
+				frappe.throw(_("The conversation belongs to another WhatsApp account."), frappe.PermissionError)
+			if site_store.stores_remotely(profile_account):
+				phone = frappe.db.get_value("WA Profile", to, "phone_number")
+				quoted = site_store.RemoteStore.for_account(profile_account).quoted_message(phone, reply_to)
+				if quoted:
+					context_message_id = messages._acknowledged_message_id(frappe._dict(quoted), _("reply to"))
+		if not context_message_id:
+			reply_profile = messages._get_permitted_message(reply_to).to
+			if is_profile and reply_profile != to:
+				frappe.throw(_("The quoted message belongs to another conversation."), frappe.PermissionError)
+			to = reply_profile
 	target = _send_target(to, account, reference_doctype, reference_docname)
 	_require_open_window(target["profile"])
-	if site_store.stores_remotely(target["account"]) and not attach and not reply_to and not reference_doctype:
+	rich_reply = bool(attach or reply_to or reference_doctype)
+	if not rich_reply and site_store.stores_remotely(target["account"]):
 		name = site_store.send_text(target["phone"], target["account"], message or "") or ""
 		site_store._notify_outgoing(target["profile"], target["account"], message or "", name)
 		return name
-	return messages.send_message(
-		to=target["profile"],
-		message=message,
-		attach=attach,
-		content_type=content_type,
-		reply_to=reply_to,
-		reference_doctype=reference_doctype,
-		reference_docname=reference_docname,
-		account=target["account"],
-	)
+	sync_to_client = rich_reply and site_store._client_delivery(target["account"])
+	if sync_to_client and attach:
+		frappe.get_doc("File", messages._resolve_attachment(attach)).check_permission("read")
+	if context_message_id:
+		name = send_remote_quote(
+			target["profile"], target["account"], message or "", context_message_id, attach,
+			reference_doctype, reference_docname,
+		)
+	else:
+		name = messages.send_message(
+			to=target["profile"],
+			message=message,
+			attach=attach,
+			content_type=content_type,
+			reply_to=reply_to,
+			reference_doctype=reference_doctype,
+			reference_docname=reference_docname,
+			account=target["account"],
+		)
+	if sync_to_client:
+		site_sync.sync_outgoing_reply(name, target["account"])
+	return name
 
 
 @frappe.whitelist(methods=["POST"])

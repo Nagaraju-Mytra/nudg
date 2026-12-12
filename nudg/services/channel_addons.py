@@ -136,6 +136,25 @@ def verify_site_credentials(site) -> None:
 		frappe.throw(_("Could not verify the external site credentials."))
 	if user == "Guest":
 		frappe.throw(_("The external site did not accept the API credentials."))
+	capability = whatsapp_storage_capability(site) if any(
+		row.channel_doctype == "WA Account" for row in site.get("channels") or []
+	) else ""
+	site.db_set("whatsapp_storage", capability, update_modified=False)
+
+
+def whatsapp_storage_capability(site) -> str:
+	"""Detect stock Frappe WhatsApp without requiring Nudg on the destination."""
+	try:
+		client = _client_for_site(site)
+		for doctype in ("WA Account", "WA Profile", "WA Message"):
+			client.get_resources(doctype, fields=["name"], limit=1)
+	except ERPNextClientError as exc:
+		if exc.status_code in (403, 404):
+			return "Unsupported"
+		return ""
+	except SiteURLError:
+		return ""
+	return "Supported"
 
 
 @frappe.whitelist()

@@ -10,9 +10,19 @@ import json
 from typing import Any
 
 import frappe
+from frappe.utils import now_datetime
 
 from nudg.security import publish_account_event
-from frappe.utils import now_datetime
+
+DELIVERY_STATUSES = {"sent": "Sent", "delivered": "Delivered", "read": "Read", "failed": "Failed"}
+_STATUS_ORDER = ("Pending", *DELIVERY_STATUSES.values())
+
+
+def advances_delivery_status(current: str | None, new: str) -> bool:
+	"""Keep the same status precedence for live and replayed delivery receipts."""
+	return new in _STATUS_ORDER and (
+		current not in _STATUS_ORDER or _STATUS_ORDER.index(new) > _STATUS_ORDER.index(current)
+	)
 
 
 def _saved_message_name(doc: Any, message_id: str | None) -> str | None:
@@ -217,13 +227,7 @@ class DeskMessageRepository:
 		if not message_id:
 			return False
 
-		status_map = {
-			"sent": "Sent",
-			"delivered": "Delivered",
-			"read": "Read",
-			"failed": "Failed",
-		}
-		new_status = status_map.get(str(new_status_raw).lower(), "Sent")
+		new_status = DELIVERY_STATUSES.get(str(new_status_raw).lower(), "Sent")
 
 		if not frappe.db.exists("DocType", "WA Message"):
 			return False
@@ -233,9 +237,7 @@ class DeskMessageRepository:
 			return False
 
 		current_status = frappe.db.get_value("WA Message", name, "status")
-		# Precedence check: Read > Delivered > Sent. Never revert unless marking Failed.
-		rank = {"Sent": 1, "Delivered": 2, "Read": 3, "Failed": 4}
-		if current_status == "Failed" or (rank.get(current_status, 0) >= rank.get(new_status, 0) and new_status != "Failed"):
+		if not advances_delivery_status(current_status, new_status):
 			return False
 
 		updates: dict[str, Any] = {"status": new_status}

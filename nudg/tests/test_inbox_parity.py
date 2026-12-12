@@ -31,6 +31,7 @@ class TestInboxAndPresenceParity(unittest.TestCase):
 		frappe.local.session = frappe._dict(user="test_agent@example.com", data=frappe._dict())
 		frappe.local.site = "test.local"
 		self.mock_db = MagicMock()
+		self.mock_db.get_values.return_value = []
 		frappe.local.db = self.mock_db
 
 		self.mock_cache = MagicMock()

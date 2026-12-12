@@ -15,10 +15,15 @@ class TestCampaignParity(unittest.TestCase):
 
 	def setUp(self):
 		super().setUp()
-		frappe.local.flags = frappe._dict(mute_messages=True, in_test=True)
-		frappe.local.session = frappe._dict(user="Administrator")
 		self.mock_db = MagicMock()
-		frappe.local.db = self.mock_db
+		context = patch.multiple(
+			frappe.local,
+			flags=frappe._dict(mute_messages=True, in_test=True),
+			session=frappe._dict(user="Administrator"),
+			db=self.mock_db,
+		)
+		context.start()
+		self.addCleanup(context.stop)
 
 	def test_build_template_body_components_array(self):
 		"""Positional array JSON converts to Meta text parameter components."""
